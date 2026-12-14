@@ -10,14 +10,23 @@ Larnax is a desktop client for [Xbins](https://xbins.org): it gets the FTP login
 the `#xbins` channel on EFnet for you, then lets you browse and download from the
 archive. It is a small native app with no runtime to install.
 
-**Status:** early development; it does not work yet.
+![Larnax copying an app from Xbins straight to an Xbox](docs/main-window.png)
 
-## Planned features
+Connecting fetches the FTP login from the Xbins bot on IRC, which takes 20–40 seconds; the
+connect screen shows the handshake as it happens:
+
+![The connect screen: code rain, the IRC handshake, then the panes](docs/connect.gif)
+
+**Status:** early testing (0.1). It works with Xbins, plain FTP servers and softmodded Xboxes;
+expect rough edges, and please report what you find.
+
+## Features
 
 - Automatic Xbins login through EFnet `#xbins` (no IRC client needed)
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
 - A download queue that resumes interrupted transfers, runs several at once and retries with backoff
 - Windows, Linux and macOS builds
+- Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
 
 ## Download
 
@@ -38,6 +47,9 @@ cargo build --release
 
 This builds the app (`larnax-gui`) and a command-line test bench (`larnax-cli`).
 Run the app with `cargo run -p larnax-gui --release`.
+
+Set `LARNAX_CONFIG_DIR` to keep settings, saved servers and the queue in another folder (for
+testing, or a portable setup).
 
 Set `LARNAX_OFFLINE=1` to work on the interface without connecting: no requests go to the
 Xbins bot, the queue stays in memory, and settings, servers and passwords are not saved.

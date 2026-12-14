@@ -21,8 +21,12 @@ pub enum ConnectError {
     Ftp(#[from] ftp::Error),
 }
 
-/// Where Larnax keeps its settings.
+/// Where Larnax keeps its settings. `LARNAX_CONFIG_DIR` points it
+/// elsewhere (for testing, or a portable setup).
 pub fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("LARNAX_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
     directories::ProjectDirs::from("org", "Team Madmen", "Larnax")
         .map(|d| d.config_dir().to_path_buf())
 }
