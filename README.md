@@ -27,11 +27,33 @@ Requires [Rust](https://rustup.rs) (stable).
 cargo build --release
 ```
 
+This builds the app (`larnax-gui`) and a command-line test bench (`larnax-cli`).
+Run the app with `cargo run -p larnax-gui --release`.
+
+Set `LARNAX_OFFLINE=1` to work on the interface without connecting: no requests go to the
+Xbins bot, the queue stays in memory and settings are not saved.
+
+### Keys
+
+| Key | Does |
+|---|---|
+| TAB | Switch pane |
+| Enter / Backspace | Open folder / go up |
+| Space or Insert | Mark |
+| F5 | Copy to the other pane (Xbins → local folder) |
+| F2 / F7 / F8 | Rename / make folder / delete (local folders) |
+| Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
+| F9 | Setup (motion, Xbins connections) |
+| F10 | Quit |
+
 ## Credits
 
 Larnax is a ground-up rewrite inspired by [Pandora](https://github.com/Team-Resurgent/Pandora)
 and [Pandora V2](https://github.com/Team-Resurgent/Pandora-V2) by Team Resurgent (EqUiNoX et al.).
 The Xbins IRC handshake and the feature set are based on their work. No code was copied.
+
+The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under the
+SIL Open Font License 1.1 (`crates/larnax-gui/assets/fonts/OFL.txt`).
 
 ## License
 

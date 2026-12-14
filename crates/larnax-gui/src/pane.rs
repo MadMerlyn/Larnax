@@ -1,0 +1,807 @@
+//! One file pane: what it shows (Xbins or a local folder), its listing,
+//! selection and filter, and how it draws.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
+
+use eframe::egui::{
+    self, Align, Align2, Color32, Id, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind,
+    TextEdit, UiBuilder, vec2,
+};
+use larnax_core::ftp::{Entry, EntryKind};
+use serde::{Deserialize, Serialize};
+
+use crate::rain::{self, MotionPolicy, Rain};
+use crate::theme;
+
+pub const ROW_H: f32 = 22.0;
+const DECODE_SECS: f64 = 0.35;
+const FALL_SECS: f64 = 0.7;
+pub const GLITCH_SECS: f64 = 0.45;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Endpoint {
+    Xbins,
+    Local,
+}
+
+impl Endpoint {
+    pub fn label(self) -> &'static str {
+        match self {
+            Endpoint::Xbins => "XBINS",
+            Endpoint::Local => "LOCAL",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+impl Row {
+    pub fn from_entry(e: &Entry) -> Option<Self> {
+        (e.kind != EntryKind::Symlink).then(|| Row {
+            name: e.name.clone(),
+            is_dir: e.kind == EntryKind::Dir,
+            size: e.size,
+            modified: e.modified,
+        })
+    }
+}
+
+/// A line in the pane: the `..` line, or a row of the listing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Item {
+    Up,
+    Row(usize),
+}
+
+pub enum PaneAction {
+    Focus,
+    Open(Item),
+    SetEndpoint(Endpoint),
+    PickFolder,
+}
+
+pub struct Pane {
+    pub endpoint: Endpoint,
+    pub xbins_path: String,
+    /// `None` is the list of drives (Windows) or `/` elsewhere.
+    pub local_path: Option<PathBuf>,
+    pub rows: Vec<Row>,
+    pub selected: usize,
+    pub marked: HashSet<String>,
+    pub filter: String,
+    /// The Xbins folder being listed, while we wait.
+    pub loading: Option<String>,
+    pub error: Option<String>,
+    pub listed_at: Option<Instant>,
+    /// Select this name once the listing arrives (the folder we came up from).
+    pub pending_select: Option<String>,
+    pub focus_filter: bool,
+    pub scroll_to_selected: bool,
+    decode_start: f64,
+    glitch_until: f64,
+    /// Names deleted a moment ago, still falling away: (name, start time).
+    dying: Vec<(String, f64)>,
+    scroll_offset: f32,
+    view_h: f32,
+    rain: Rain,
+}
+
+impl Pane {
+    pub fn new(endpoint: Endpoint, xbins_path: String, local_path: Option<PathBuf>) -> Self {
+        Self {
+            endpoint,
+            xbins_path,
+            local_path,
+            rows: Vec::new(),
+            selected: 0,
+            marked: HashSet::new(),
+            filter: String::new(),
+            loading: None,
+            error: None,
+            listed_at: None,
+            pending_select: None,
+            focus_filter: false,
+            scroll_to_selected: false,
+            decode_start: f64::NEG_INFINITY,
+            glitch_until: f64::NEG_INFINITY,
+            dying: Vec::new(),
+            scroll_offset: 0.0,
+            view_h: 0.0,
+            rain: Rain::new(14.0),
+        }
+    }
+
+    pub fn at_root(&self) -> bool {
+        match self.endpoint {
+            Endpoint::Xbins => self.xbins_path == "/",
+            Endpoint::Local => self.local_path.is_none(),
+        }
+    }
+
+    pub fn path_label(&self) -> String {
+        match self.endpoint {
+            Endpoint::Xbins => self.xbins_path.clone(),
+            Endpoint::Local => match &self.local_path {
+                Some(p) => p.display().to_string(),
+                None if cfg!(windows) => "THIS PC".into(),
+                None => "/".into(),
+            },
+        }
+    }
+
+    /// The local folder shown, if this pane shows one.
+    pub fn local_dir(&self) -> Option<PathBuf> {
+        match self.endpoint {
+            Endpoint::Xbins => None,
+            Endpoint::Local => match &self.local_path {
+                Some(p) => Some(p.clone()),
+                None if cfg!(windows) => None,
+                None => Some(PathBuf::from("/")),
+            },
+        }
+    }
+
+    /// The lines shown, after the filter.
+    pub fn visible(&self) -> Vec<Item> {
+        let needle = self.filter.to_lowercase();
+        let mut items = Vec::with_capacity(self.rows.len() + 1);
+        if !self.at_root() {
+            items.push(Item::Up);
+        }
+        items.extend(
+            self.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| needle.is_empty() || r.name.to_lowercase().contains(&needle))
+                .map(|(i, _)| Item::Row(i)),
+        );
+        items
+    }
+
+    pub fn selected_item(&self) -> Option<Item> {
+        self.visible().get(self.selected).copied()
+    }
+
+    /// The rows F5/F8 act on: the marked ones, else the selected one.
+    pub fn targets(&self) -> Vec<Row> {
+        if !self.marked.is_empty() {
+            return self
+                .rows
+                .iter()
+                .filter(|r| self.marked.contains(&r.name))
+                .cloned()
+                .collect();
+        }
+        match self.selected_item() {
+            Some(Item::Row(i)) => vec![self.rows[i].clone()],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn move_selection(&mut self, delta: isize) {
+        let n = self.visible().len();
+        if n == 0 {
+            self.selected = 0;
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
+        self.scroll_to_selected = true;
+    }
+
+    pub fn page_rows(&self) -> isize {
+        ((self.view_h / ROW_H) as isize - 1).max(1)
+    }
+
+    pub fn toggle_mark(&mut self) {
+        if let Some(Item::Row(i)) = self.selected_item() {
+            let name = self.rows[i].name.clone();
+            if !self.marked.remove(&name) {
+                self.marked.insert(name);
+            }
+        }
+        self.move_selection(1);
+    }
+
+    /// Puts a fresh listing in place.
+    pub fn set_rows(&mut self, mut rows: Vec<Row>, now: f64) {
+        sort_rows(&mut rows);
+        self.rows = rows;
+        self.marked
+            .retain(|m| self.rows.iter().any(|r| &r.name == m));
+        self.loading = None;
+        self.error = None;
+        self.listed_at = Some(Instant::now());
+        self.decode_start = now;
+        self.selected = 0;
+        if let Some(name) = self.pending_select.take() {
+            let vis = self.visible();
+            if let Some(pos) = vis
+                .iter()
+                .position(|it| matches!(it, Item::Row(i) if self.rows[*i].name == name))
+            {
+                self.selected = pos;
+            }
+        }
+        self.scroll_offset = 0.0;
+        self.scroll_to_selected = true;
+    }
+
+    pub fn fail(&mut self, error: String, now: f64) {
+        self.loading = None;
+        self.pending_select = None;
+        self.error = Some(error);
+        self.glitch(now);
+    }
+
+    pub fn glitch(&mut self, now: f64) {
+        self.glitch_until = now + GLITCH_SECS;
+    }
+
+    pub fn start_fall(&mut self, name: String, now: f64) {
+        self.dying.push((name, now));
+    }
+
+    /// True while something in the pane is moving.
+    pub fn animating(&self, now: f64) -> bool {
+        self.loading.is_some()
+            || now - self.decode_start < DECODE_SECS + 1.0
+            || now < self.glitch_until
+            || !self.dying.is_empty()
+    }
+
+    /// Drops the names that have finished falling; true if any did.
+    pub fn finish_falls(&mut self, now: f64) -> bool {
+        let before = self.dying.len();
+        self.dying.retain(|(_, t)| now - t < FALL_SECS);
+        before != self.dying.len()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: usize,
+        rect: Rect,
+        active: bool,
+        motion: &MotionPolicy,
+        now: f64,
+        dt: f32,
+        actions: &mut Vec<PaneAction>,
+    ) {
+        let glitching = now < self.glitch_until;
+        let rect = if glitching && motion.effects {
+            rect.translate(vec2(fastrand::f32() * 6.0 - 3.0, 0.0))
+        } else {
+            rect
+        };
+        let border = if glitching {
+            theme::AMBER
+        } else if active {
+            theme::GREEN
+        } else {
+            theme::LINE
+        };
+        let painter = ui.painter().clone();
+        painter.rect_filled(rect, 0.0, theme::PANEL);
+
+        let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 40.0));
+        let head = Rect::from_min_size(bar.left_bottom(), vec2(rect.width(), 24.0));
+        let foot = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 26.0), rect.max);
+        let list = Rect::from_min_max(head.left_bottom(), foot.right_top());
+
+        // A click anywhere in the pane makes it the active one.
+        let bg = ui.interact(rect, Id::unique(("pane-bg", id)), Sense::click());
+        if bg.clicked() {
+            actions.push(PaneAction::Focus);
+        }
+
+        // Top bar: endpoint, path, filter.
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(bar.shrink2(vec2(10.0, 7.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+            |ui| {
+                let label = format!("[ {} ▾ ]", self.endpoint.label());
+                ui.menu_button(egui::RichText::new(label).color(theme::BRIGHT), |ui| {
+                    for e in [Endpoint::Xbins, Endpoint::Local] {
+                        if ui.button(e.label()).clicked() {
+                            actions.push(PaneAction::SetEndpoint(e));
+                            ui.close();
+                        }
+                    }
+                });
+                if self.endpoint == Endpoint::Local
+                    && ui.button("…").on_hover_text("Choose a folder").clicked()
+                {
+                    actions.push(PaneAction::PickFolder);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let edit = TextEdit::singleline(&mut self.filter)
+                        .id(Id::unique(("filter", id)))
+                        .hint_text(egui::RichText::new("filter").color(theme::DIM))
+                        .desired_width(120.0)
+                        .text_color(theme::GREEN);
+                    let r = ui.add(edit);
+                    if self.focus_filter {
+                        r.request_focus();
+                        self.focus_filter = false;
+                    }
+                    if r.changed() {
+                        self.selected = 0;
+                        self.scroll_to_selected = true;
+                    }
+                    if r.has_focus() {
+                        actions.push(PaneAction::Focus);
+                    }
+                    // The path fills the space left, start-aligned; a long one
+                    // keeps its end (the part that matters) and loses its start.
+                    let space = ui.available_rect_before_wrap();
+                    let font = theme::font(13.0);
+                    let mut text = self.path_label();
+                    let fits = |t: &str| {
+                        ui.painter()
+                            .layout_no_wrap(t.to_string(), font.clone(), theme::MID)
+                            .size()
+                            .x
+                            <= space.width() - 12.0
+                    };
+                    if !fits(&text) {
+                        let chars: Vec<char> = text.chars().collect();
+                        let mut start = 1;
+                        while start < chars.len() {
+                            let candidate: String = std::iter::once('…')
+                                .chain(chars[start..].iter().copied())
+                                .collect();
+                            if fits(&candidate) {
+                                text = candidate;
+                                break;
+                            }
+                            start += 1;
+                        }
+                    }
+                    ui.painter().with_clip_rect(space).text(
+                        Pos2::new(space.left() + 4.0, space.center().y),
+                        Align2::LEFT_CENTER,
+                        text,
+                        font,
+                        theme::MID,
+                    );
+                });
+            },
+        );
+        painter.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, theme::LINE));
+
+        // Column header.
+        let cols = Columns::new(head);
+        let small = theme::font(11.0);
+        painter.text(
+            Pos2::new(cols.name.left(), head.center().y),
+            Align2::LEFT_CENTER,
+            "NAME ▲",
+            small.clone(),
+            theme::DIM,
+        );
+        painter.text(
+            Pos2::new(cols.size.right(), head.center().y),
+            Align2::RIGHT_CENTER,
+            "SIZE",
+            small.clone(),
+            theme::DIM,
+        );
+        painter.text(
+            Pos2::new(cols.date.left(), head.center().y),
+            Align2::LEFT_CENTER,
+            "DATE",
+            small,
+            theme::DIM,
+        );
+        painter.hline(head.x_range(), head.bottom(), Stroke::new(1.0, theme::LINE));
+
+        // The listing, or rain while it loads.
+        if let Some(path) = &self.loading {
+            if motion.rain {
+                if motion.animate {
+                    self.rain.step(list, dt, 1.0);
+                }
+                self.rain.paint(&painter, list, 0.55 * motion.strength);
+            }
+            let msg = format!("LISTING {path}");
+            let t = ((now % 1.2) / 1.2) as f32;
+            let text = if motion.effects {
+                rain::decode(&msg, t * 1.6)
+            } else {
+                msg
+            };
+            let cursor = if (now * 2.0) as i64 % 2 == 0 {
+                "█"
+            } else {
+                " "
+            };
+            let r = painter.text(
+                list.center(),
+                Align2::CENTER_CENTER,
+                format!("{text} {cursor}"),
+                theme::bold(13.0),
+                theme::BRIGHT,
+            );
+            painter.rect_filled(r.expand(6.0), 0.0, theme::BG.gamma_multiply(0.85));
+            painter.text(
+                list.center(),
+                Align2::CENTER_CENTER,
+                format!("{text} {cursor}"),
+                theme::bold(13.0),
+                theme::BRIGHT,
+            );
+        } else {
+            self.show_list(ui, id, list, active, motion, now, actions);
+        }
+
+        // Footer.
+        painter.hline(foot.x_range(), foot.top(), Stroke::new(1.0, theme::LINE));
+        let (text, color) = match &self.error {
+            Some(e) => (format!("⚠ {e}"), theme::AMBER),
+            None => (self.footer(), theme::DIM),
+        };
+        painter.with_clip_rect(foot).text(
+            Pos2::new(foot.left() + 12.0, foot.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            theme::font(12.0),
+            color,
+        );
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.0, border), StrokeKind::Inside);
+    }
+
+    fn footer(&self) -> String {
+        let n = self.rows.len();
+        let mut s = format!("{n} item{}", if n == 1 { "" } else { "s" });
+        if !self.marked.is_empty() {
+            s += &format!(" · {} marked", self.marked.len());
+        }
+        if !self.filter.is_empty() {
+            s += &format!(" · {} shown", self.visible().len());
+        }
+        match self.endpoint {
+            Endpoint::Xbins => {
+                s += " · read-only";
+                if let Some(t) = self.listed_at {
+                    let secs = t.elapsed().as_secs();
+                    s += &if secs < 60 {
+                        " · listed just now".to_string()
+                    } else {
+                        format!(" · listed {}m ago", secs / 60)
+                    };
+                }
+            }
+            Endpoint::Local => {}
+        }
+        s
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn show_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: usize,
+        list: Rect,
+        active: bool,
+        motion: &MotionPolicy,
+        now: f64,
+        actions: &mut Vec<PaneAction>,
+    ) {
+        let items = self.visible();
+        if self.selected >= items.len() {
+            self.selected = items.len().saturating_sub(1);
+        }
+        let mut area = ScrollArea::vertical()
+            .id_salt(("list", id))
+            .auto_shrink([false, false]);
+        if self.scroll_to_selected {
+            self.scroll_to_selected = false;
+            let top = self.selected as f32 * ROW_H;
+            let view_h = list.height() - 8.0;
+            let mut off = self.scroll_offset;
+            if top < off {
+                off = top;
+            } else if top + ROW_H > off + view_h {
+                off = top + ROW_H - view_h;
+            }
+            area = area.vertical_scroll_offset(off.max(0.0));
+        }
+        let decode_t = now - self.decode_start;
+        let mut child = ui.new_child(UiBuilder::new().max_rect(list.shrink2(vec2(0.0, 4.0))));
+        child.spacing_mut().item_spacing.y = 0.0;
+        let out = area.show_rows(&mut child, ROW_H, items.len(), |ui, range| {
+            let first = range.start;
+            for idx in range {
+                let item = items[idx];
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                if resp.clicked() {
+                    self.selected = idx;
+                    actions.push(PaneAction::Focus);
+                }
+                if resp.double_clicked() {
+                    actions.push(PaneAction::Open(item));
+                }
+                self.paint_row(
+                    ui,
+                    rect,
+                    item,
+                    idx == self.selected,
+                    active,
+                    motion,
+                    {
+                        let stagger = (idx - first) as f64 * 0.012;
+                        ((decode_t - stagger) / DECODE_SECS) as f32
+                    },
+                    now,
+                );
+            }
+        });
+        self.scroll_offset = out.state.clamped_offset().y;
+        self.view_h = out.inner_rect.height();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_row(
+        &self,
+        ui: &egui::Ui,
+        rect: Rect,
+        item: Item,
+        selected: bool,
+        active: bool,
+        motion: &MotionPolicy,
+        progress: f32,
+        now: f64,
+    ) {
+        let painter = ui.painter();
+        let cols = Columns::new(rect);
+        let (name, size, date, is_dir) = match item {
+            Item::Up => ("../".to_string(), "<UP>".to_string(), String::new(), true),
+            Item::Row(i) => {
+                let r = &self.rows[i];
+                let name = if r.is_dir {
+                    format!("{}/", r.name)
+                } else {
+                    r.name.clone()
+                };
+                let size = if r.is_dir {
+                    "<DIR>".into()
+                } else {
+                    theme::size(r.size)
+                };
+                (
+                    name,
+                    size,
+                    r.modified.map(date).unwrap_or_default(),
+                    r.is_dir,
+                )
+            }
+        };
+        let marked = matches!(item, Item::Row(i) if self.marked.contains(&self.rows[i].name));
+        let (bg, fg) = if selected && active {
+            (theme::XBOX, theme::BG)
+        } else if selected {
+            (theme::SEL_BG, theme::BRIGHT)
+        } else if marked {
+            (Color32::TRANSPARENT, theme::AMBER)
+        } else if is_dir {
+            (Color32::TRANSPARENT, theme::GREEN)
+        } else {
+            (Color32::TRANSPARENT, theme::MID)
+        };
+        if bg != Color32::TRANSPARENT {
+            painter.rect_filled(rect, 0.0, bg);
+        }
+        let font = theme::font(13.0);
+        let name_pos = Pos2::new(cols.name.left(), rect.center().y - 8.0);
+
+        // A name being deleted falls away instead of being drawn.
+        if let Item::Row(i) = item
+            && let Some((_, start)) = self.dying.iter().find(|(n, _)| n == &self.rows[i].name)
+        {
+            let t = ((now - start) / FALL_SECS) as f32;
+            rain::paint_fall(painter, name_pos, &name, font, fg, t);
+            return;
+        }
+
+        let shown = if motion.effects {
+            rain::decode(&name, progress)
+        } else {
+            name
+        };
+        let prefix = if marked { "+" } else { " " };
+        painter
+            .with_clip_rect(cols.name.expand2(vec2(14.0, 0.0)))
+            .text(
+                Pos2::new(cols.name.left() - 12.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                format!("{prefix} {shown}"),
+                font.clone(),
+                fg,
+            );
+        painter.text(
+            Pos2::new(cols.size.right(), rect.center().y),
+            Align2::RIGHT_CENTER,
+            size,
+            font.clone(),
+            fg,
+        );
+        painter.with_clip_rect(cols.date).text(
+            Pos2::new(cols.date.left(), rect.center().y),
+            Align2::LEFT_CENTER,
+            date,
+            font,
+            if selected { fg } else { theme::DIM },
+        );
+    }
+}
+
+/// Where the name, size and date columns sit in a row.
+struct Columns {
+    name: Rect,
+    size: Rect,
+    date: Rect,
+}
+
+impl Columns {
+    fn new(row: Rect) -> Self {
+        let inner = row.shrink2(vec2(12.0, 0.0));
+        let date = Rect::from_min_max(Pos2::new(inner.right() - 96.0, inner.top()), inner.max);
+        let size = Rect::from_min_max(
+            Pos2::new(date.left() - 12.0 - 96.0, inner.top()),
+            Pos2::new(date.left() - 12.0, inner.bottom()),
+        );
+        let name = Rect::from_min_max(
+            Pos2::new(inner.left() + 12.0, inner.top()),
+            Pos2::new(size.left() - 12.0, inner.bottom()),
+        );
+        Self { name, size, date }
+    }
+}
+
+fn date(t: SystemTime) -> String {
+    let dt: chrono::DateTime<chrono::Local> = t.into();
+    dt.format("%Y-%m-%d").to_string()
+}
+
+pub fn sort_rows(rows: &mut [Row]) {
+    rows.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
+/// The parent of an Xbins path; `/` stays `/`.
+pub fn xbins_parent(path: &str) -> (String, Option<String>) {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((parent, name)) if !name.is_empty() => (
+            if parent.is_empty() {
+                "/".into()
+            } else {
+                parent.into()
+            },
+            Some(name.into()),
+        ),
+        _ => ("/".into(), None),
+    }
+}
+
+/// Lists a local folder, or the drives when `dir` is `None` on Windows.
+pub fn read_local(dir: Option<&Path>) -> Result<Vec<Row>, String> {
+    let Some(dir) = dir else {
+        return Ok(drives());
+    };
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let Ok(entry) = entry else { continue };
+        let Ok(meta) = entry.metadata() else { continue };
+        rows.push(Row {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            is_dir: meta.is_dir(),
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            modified: meta.modified().ok(),
+        });
+    }
+    Ok(rows)
+}
+
+fn drives() -> Vec<Row> {
+    if !cfg!(windows) {
+        return read_local(Some(Path::new("/"))).unwrap_or_default();
+    }
+    // A: and B: are skipped: probing an empty floppy drive can hang.
+    ('C'..='Z')
+        .filter(|c| Path::new(&format!("{c}:\\")).exists())
+        .map(|c| Row {
+            name: format!("{c}:"),
+            is_dir: true,
+            size: 0,
+            modified: None,
+        })
+        .collect()
+}
+
+/// The local folder `name` inside `dir` (`None` = drive list).
+pub fn local_child(dir: Option<&Path>, name: &str) -> PathBuf {
+    match dir {
+        Some(d) => d.join(name),
+        None if cfg!(windows) => PathBuf::from(format!("{name}\\")),
+        None => PathBuf::from("/").join(name),
+    }
+}
+
+/// The parent of a local folder, and the name to select there.
+pub fn local_parent(dir: &Path) -> (Option<PathBuf>, Option<String>) {
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| {
+            // A drive root: select the drive in the drive list.
+            let s = dir.to_string_lossy();
+            Some(s.trim_end_matches('\\').to_string())
+        });
+    (dir.parent().map(Path::to_path_buf), name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xbins_parents() {
+        assert_eq!(
+            xbins_parent("/XBOX/Emulators"),
+            ("/XBOX".into(), Some("Emulators".into()))
+        );
+        assert_eq!(xbins_parent("/XBOX/"), ("/".into(), Some("XBOX".into())));
+        assert_eq!(xbins_parent("/"), ("/".into(), None));
+    }
+
+    #[test]
+    fn dirs_sort_first() {
+        let mut rows = vec![
+            Row {
+                name: "b.zip".into(),
+                is_dir: false,
+                size: 1,
+                modified: None,
+            },
+            Row {
+                name: "Zed".into(),
+                is_dir: true,
+                size: 0,
+                modified: None,
+            },
+            Row {
+                name: "apps".into(),
+                is_dir: true,
+                size: 0,
+                modified: None,
+            },
+        ];
+        sort_rows(&mut rows);
+        let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["apps", "Zed", "b.zip"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_root_goes_up_to_drive_list() {
+        let (parent, name) = local_parent(Path::new("C:\\"));
+        assert_eq!(parent, None);
+        assert_eq!(name.as_deref(), Some("C:"));
+        assert_eq!(local_child(None, "C:"), PathBuf::from("C:\\"));
+    }
+}

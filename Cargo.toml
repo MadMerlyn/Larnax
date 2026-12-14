@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/larnax-core", "crates/larnax-cli"]
+members = ["crates/larnax-core", "crates/larnax-cli", "crates/larnax-gui"]
 
 [workspace.package]
 version = "0.1.0"
