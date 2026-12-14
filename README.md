@@ -18,7 +18,8 @@ connect screen shows the handshake as it happens:
 ![The connect screen: code rain, the IRC handshake, then the panes](docs/connect.gif)
 
 **Status:** early testing (0.1). It works with Xbins, plain FTP servers and softmodded Xboxes;
-expect rough edges, and please report what you find.
+expect rough edges, and please report what you find. Testers: the [test checklist](docs/TESTING.md)
+lists what to try and how to report problems.
 
 ## Features
 

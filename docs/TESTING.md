@@ -1,0 +1,105 @@
+# Larnax 0.1.1 test checklist
+
+## Before you start
+
+Work through the sections that apply to you and tick each item that works; anything that doesn't gets a report (template at the end). Every item is worth testing at least once, but the Xbox and Xbins sections matter most.
+
+- Download Larnax 0.1.1 for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
+- Have ready: a modded Xbox on the same network with its FTP server running (XBMC, UnleashX, Evox or similar), its IP address, and its FTP user and password (often `xbox` / `xbox`).
+- Optional for the archive tests: 7-Zip installed (needed for .rar files).
+- Note your system (Windows / macOS / Linux and version) and your Xbox's dashboard and FTP server; every report needs them.
+- When something goes wrong, press Ctrl+L to open the log and screenshot it.
+
+## Install and first run
+
+- [ ] **Windows:** unzip and run `larnax.exe`. SmartScreen may warn about an unknown publisher; More info → Run anyway works.
+- [ ] **macOS:** unzip, right-click Larnax.app → Open, and it starts (on both Apple Silicon and Intel if you have them).
+- [ ] **Linux:** unpack the tar.gz and run `./larnax`; note your distribution and desktop (X11 or Wayland).
+- [ ] The window opens without errors, text is sharp, and nothing is cut off at your screen's scaling.
+- [ ] Quit with F10 and start again: the panes reopen where you left them.
+
+## Connecting to Xbins
+
+Each connection costs one login from the Xbins bot on IRC, so don't restart over and over in a short time.
+
+- [ ] The connect screen appears with code rain and handshake lines, and the panes open within about 20–40 seconds. Note how long it took.
+- [ ] The dial-in sound plays and stops when the panes open (Setup → TEST plays it on demand). Note your speakers or headphones if it sounds wrong.
+- [ ] Esc or a click skips the connect screen; the connection still finishes in the background.
+- [ ] On a network that blocks IRC (some work or school networks), the screen turns amber with a clear message, and R retries.
+- [ ] With 2 or 3 Xbins connections set in Setup (F9), the panes open after the first login and the header shows the others coming online one at a time.
+
+## Browsing and keys
+
+- [ ] Arrow keys, Page Up/Down, Home/End move the selection; Enter opens a folder; Backspace goes up.
+- [ ] Tab switches panes; clicking a row selects it; double-click opens a folder.
+- [ ] Space or Insert marks several files; Esc clears the marks.
+- [ ] Ctrl+F filters the current folder; Esc clears the filter.
+- [ ] Ctrl+R refreshes; going back to a folder you've seen on Xbins is instant.
+- [ ] The pane menu `[ … ▾ ]` switches each pane between Xbins, LOCAL and your saved FTP servers; `…` picks a local folder.
+- [ ] Browsing Xbins while a download runs works (with one connection the download pauses briefly, then carries on).
+
+## Downloads and the queue
+
+- [ ] F5 on an Xbins file copies it to the local folder in the other pane; the queue shows progress, speed and time left. Note the speed you get.
+- [ ] F5 on a whole Xbins folder copies everything inside it, keeping the folder structure.
+- [ ] Several marked items queue together; the header counts active and waiting items.
+- [ ] PAUSE ALL stops transfers and RESUME ALL continues them from where they stopped.
+- [ ] Unplug the network (or turn Wi-Fi off) mid-download for a minute, then reconnect: the item shows RETRY and finishes without starting over.
+- [ ] Quit during a download and start again: the queue comes back and the download resumes.
+- [ ] ✕ cancels an item; CLEAR DONE removes finished ones; RETRY FAILED retries failed ones.
+- [ ] A large download (1 GB or more) finishes and its size matches Xbins'.
+
+## Your Xbox over FTP
+
+This is the part least tested so far, so please be thorough. Back up anything important on the Xbox first.
+
+- [ ] Pane menu → + ADD FTP SERVER: enter your Xbox's address and login, keep "Xbox (FATX)" ticked, SAVE. The pane shows the Xbox's drives (C, E, F…).
+- [ ] Restart Larnax: the server is still listed and connects without asking for the password again.
+- [ ] Browse into E:\\Apps (or similar); the listing matches what the Xbox has.
+- [ ] Copy a file from your PC to the Xbox (F5 with the PC pane active); it appears on the Xbox and runs or opens correctly.
+- [ ] Copy a folder from your PC to the Xbox, including an empty folder inside it.
+- [ ] Copy from Xbins straight to the Xbox: the file goes via your PC and lands on the Xbox.
+- [ ] Copy from the Xbox to your PC (a save or a screenshot is a good test).
+- [ ] F7 makes a folder, F2 renames, and F8 deletes (a folder with everything inside) on the Xbox.
+- [ ] Files with long names or characters such as + : ? show in amber with ⚠ while the Xbox is in the other pane; hovering shows the new name. After copying, the Xbox has the shortened name and the queue says "saved as …".
+- [ ] F7 or F2 on the Xbox with a name over 42 characters is refused with a reason.
+- [ ] Browsing the Xbox while something copies to it works.
+
+## Unpacking archives
+
+On by default: Setup (F9) → Archives.
+
+- [ ] A downloaded .zip unpacks next to itself into a folder; the queue shows UNPACK, then DONE, and the zip is kept.
+- [ ] A .7z unpacks the same way.
+- [ ] A .rar unpacks if 7-Zip or WinRAR is installed (Setup says which it found); without either, the log says it was left packed.
+- [ ] A multi-part .rar (.part1.rar, .part2.rar…) unpacks once all parts are downloaded.
+- [ ] An archive holding a single folder unpacks into that folder, not a folder inside a folder.
+- [ ] Copying an archive from Xbins straight to the Xbox puts the unpacked folder on the Xbox, not the archive.
+- [ ] With "Then delete the archive" ticked, the archive goes after unpacking.
+- [ ] A damaged archive shows FAILED with a reason and leaves no half-unpacked folder behind.
+
+## Themes and motion
+
+- [ ] Setup (F9) → Theme: DARK, PAPER and LCD all switch instantly, and all text is easy to read in each.
+- [ ] SYSTEM follows your system's light/dark setting, using the light theme you picked last; switching the system setting while Larnax is open changes it.
+- [ ] Motion FULL, SUBTLE and OFF behave as named; OFF removes the rain.
+- [ ] With your system's animation effects turned off, the rain stands still.
+- [ ] The header rain speeds up while downloading.
+- [ ] Note how much CPU Larnax uses when idle and while downloading (Task Manager or Activity Monitor), and whether the fan spins up.
+
+## Reporting a problem
+
+One report per problem, copied from this template. Screenshots of the window and the log (Ctrl+L) help most. Post it to [GitHub Issues](https://github.com/MadMerlyn/Larnax/issues) with the title "TESTING - Issues Found".
+
+```markdown
+**What happened:**
+**What I expected:**
+**Steps to make it happen again:**
+1.
+2.
+**How often:** every time / sometimes / once
+**System:** Windows 11 / macOS 15 / Ubuntu 24.04 …
+**Xbox:** dashboard and FTP server (e.g. XBMC4Gamers, UnleashX)
+**Larnax version:** 0.1.1 (shown top left)
+**Log / screenshots:**
+```
