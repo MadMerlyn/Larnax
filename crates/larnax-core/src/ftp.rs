@@ -1,0 +1,225 @@
+//! FTP browsing and downloads, with resume.
+
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::{Duration, SystemTime};
+
+use suppaftp::tokio::AsyncFtpStream;
+use suppaftp::types::FileType;
+use suppaftp::{FtpError, Status};
+use tokio::fs::{self, OpenOptions};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// A command or a chunk of data taking longer than this counts as a stall.
+const IO_TIMEOUT: Duration = Duration::from_secs(60);
+const CHUNK: usize = 64 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("timed out")]
+    Timeout,
+    #[error("login rejected")]
+    LoginRejected,
+    #[error("FTP: {0}")]
+    Ftp(#[from] FtpError),
+    #[error("local file: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("size mismatch: expected {expected} bytes, got {got}")]
+    SizeMismatch { expected: u64, got: u64 },
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+async fn timed<T, E: Into<Error>>(f: impl Future<Output = std::result::Result<T, E>>) -> Result<T> {
+    match timeout(IO_TIMEOUT, f).await {
+        Ok(r) => r.map_err(Into::into),
+        Err(_) => Err(Error::Timeout),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Dir,
+    File,
+    Symlink,
+}
+
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+pub struct Session {
+    ftp: AsyncFtpStream,
+}
+
+impl Session {
+    pub async fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
+        let mut ftp = match timeout(CONNECT_TIMEOUT, AsyncFtpStream::connect((host, port))).await {
+            Ok(r) => r?,
+            Err(_) => return Err(Error::Timeout),
+        };
+        match timed(ftp.login(user, password)).await {
+            Err(Error::Ftp(FtpError::UnexpectedResponse(r))) if r.status == Status::NotLoggedIn => {
+                return Err(Error::LoginRejected);
+            }
+            r => r?,
+        }
+        timed(ftp.transfer_type(FileType::Binary)).await?;
+        Ok(Self { ftp })
+    }
+
+    /// Lists a folder, sorted with folders first, then by name.
+    pub async fn list(&mut self, path: &str) -> Result<Vec<Entry>> {
+        // Changing into the folder first copes with names containing spaces,
+        // which some servers mishandle as a LIST argument.
+        timed(self.ftp.cwd(path)).await?;
+        let lines = timed(self.ftp.list(None)).await?;
+        let mut entries: Vec<Entry> = lines
+            .iter()
+            .filter_map(|l| suppaftp::list::File::from_str(l).ok())
+            .filter(|f| f.name() != "." && f.name() != "..")
+            .map(|f| Entry {
+                name: f.name().to_string(),
+                kind: if f.is_directory() {
+                    EntryKind::Dir
+                } else if f.is_symlink() {
+                    EntryKind::Symlink
+                } else {
+                    EntryKind::File
+                },
+                size: f.size() as u64,
+                modified: Some(f.modified()),
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            (b.kind == EntryKind::Dir)
+                .cmp(&(a.kind == EntryKind::Dir))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(entries)
+    }
+
+    pub async fn size(&mut self, remote: &str) -> Result<u64> {
+        Ok(timed(self.ftp.size(remote)).await? as u64)
+    }
+
+    /// Downloads `remote` to `local`, resuming from a previous partial
+    /// download if there is one. Data goes to `<local>.part` and is renamed
+    /// once the size has been checked. `progress` gets (bytes done, total).
+    pub async fn download(
+        &mut self,
+        remote: &str,
+        local: &Path,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<u64> {
+        let total = self.size(remote).await?;
+        let part = part_path(local);
+        if let Some(dir) = local.parent() {
+            fs::create_dir_all(dir).await?;
+        }
+        let mut offset = fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
+        if offset > total {
+            offset = 0; // the remote file changed; start over
+        }
+
+        if offset < total {
+            if offset > 0 {
+                timed(self.ftp.resume_transfer(offset as usize)).await?;
+            }
+            let mut stream = match timed(self.ftp.retr_as_stream(remote)).await {
+                Ok(s) => s,
+                Err(_) if offset > 0 => {
+                    // Server refused to resume: start from the beginning.
+                    offset = 0;
+                    timed(self.ftp.retr_as_stream(remote)).await?
+                }
+                Err(e) => return Err(e),
+            };
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(offset == 0)
+                .append(offset > 0)
+                .open(&part)
+                .await?;
+
+            let mut buf = vec![0u8; CHUNK];
+            let mut done = offset;
+            progress(done, total);
+            loop {
+                let n = match timeout(IO_TIMEOUT, stream.read(&mut buf)).await {
+                    Ok(r) => r?,
+                    Err(_) => return Err(Error::Timeout),
+                };
+                if n == 0 {
+                    break;
+                }
+                file.write_all(&buf[..n]).await?;
+                done += n as u64;
+                progress(done, total);
+            }
+            file.flush().await?;
+            drop(file);
+            timed(stream.finish()).await?;
+        }
+
+        let got = fs::metadata(&part).await?.len();
+        if got != total {
+            return Err(Error::SizeMismatch {
+                expected: total,
+                got,
+            });
+        }
+        if fs::metadata(local).await.is_ok() {
+            fs::remove_file(local).await?;
+        }
+        fs::rename(&part, local).await?;
+        progress(total, total);
+        Ok(total)
+    }
+
+    pub async fn quit(mut self) {
+        let _ = timeout(Duration::from_secs(5), self.ftp.quit()).await;
+    }
+}
+
+pub fn part_path(local: &Path) -> PathBuf {
+    let mut name = local.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    local.with_file_name(name)
+}
+
+/// Joins an FTP folder path and a name with exactly one `/`.
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joins_paths() {
+        assert_eq!(join("/", "a"), "/a");
+        assert_eq!(join("/a", "b"), "/a/b");
+        assert_eq!(join("/a/", "b"), "/a/b");
+    }
+
+    #[test]
+    fn part_path_appends_suffix() {
+        assert_eq!(
+            part_path(Path::new("x/file.zip")),
+            PathBuf::from("x/file.zip.part")
+        );
+    }
+}

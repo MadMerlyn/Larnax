@@ -1,0 +1,15 @@
+[package]
+name = "larnax-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+directories = "6.0.0"
+fastrand = "2.5.0"
+serde = { version = "1.0.230", features = ["derive"] }
+suppaftp = { version = "13.1.0", features = ["tokio"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["net", "io-util", "time", "macros", "rt", "sync", "fs"] }

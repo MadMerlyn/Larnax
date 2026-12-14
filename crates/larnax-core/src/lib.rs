@@ -1,0 +1,52 @@
+//! Larnax core: the Xbins IRC handshake, FTP access and transfers.
+//! The GUI and the command-line tool are thin layers over this crate.
+
+pub mod ftp;
+pub mod irc;
+
+use std::path::PathBuf;
+
+use tokio::sync::mpsc;
+
+pub use irc::{HandshakeOptions, IrcEvent, XbinsLogin};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConnectError {
+    #[error(transparent)]
+    Irc(#[from] irc::IrcError),
+    #[error(transparent)]
+    Ftp(#[from] ftp::Error),
+}
+
+/// Where Larnax keeps its settings.
+pub fn config_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("org", "Team Madmen", "Larnax")
+        .map(|d| d.config_dir().to_path_buf())
+}
+
+/// A live Xbins connection: the FTP session, the login it used, and the IRC
+/// connection that delivered it (kept online while this lives).
+pub struct XbinsConnection {
+    pub session: ftp::Session,
+    pub login: XbinsLogin,
+    pub irc: irc::IrcPresence,
+}
+
+/// Connects to Xbins: asks the bot on IRC for a login, then logs in to FTP.
+///
+/// Each login the bot hands out is good for exactly one FTP session: a
+/// second session with it is refused, whether the first is still open or
+/// not, and whether or not we stay on IRC (tested 2026-12-13).
+pub async fn connect_xbins(
+    opts: &HandshakeOptions,
+    events: Option<mpsc::UnboundedSender<IrcEvent>>,
+) -> Result<XbinsConnection, ConnectError> {
+    let (login, irc) = irc::fetch_login(opts, events).await?;
+    let session =
+        ftp::Session::connect(&login.host, login.port, &login.user, &login.password).await?;
+    Ok(XbinsConnection {
+        session,
+        login,
+        irc,
+    })
+}
