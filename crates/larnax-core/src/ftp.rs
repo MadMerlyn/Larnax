@@ -82,6 +82,8 @@ impl Session {
         let lines = timed(self.ftp.list(None)).await?;
         let mut entries: Vec<Entry> = lines
             .iter()
+            // "total N" is a block-count summary some servers put first.
+            .filter(|l| !l.starts_with("total "))
             .filter_map(|l| suppaftp::list::File::from_str(l).ok())
             .filter(|f| f.name() != "." && f.name() != "..")
             .map(|f| Entry {
