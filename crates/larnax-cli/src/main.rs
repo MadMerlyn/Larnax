@@ -18,9 +18,6 @@ struct Cli {
     /// Show every IRC line sent and received.
     #[arg(long, short, global = true)]
     verbose: bool,
-    /// Xbins connections to use (each costs one request to the bot).
-    #[arg(long, global = true, default_value_t = 1)]
-    lanes: usize,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -81,7 +78,6 @@ async fn main() -> Result<()> {
 
     // The CLI keeps its queue in memory so it never touches the app's queue.
     let config = EngineConfig {
-        lanes: cli.lanes,
         handshake: HandshakeOptions::default(),
         queue_file: None,
         ..EngineConfig::default()

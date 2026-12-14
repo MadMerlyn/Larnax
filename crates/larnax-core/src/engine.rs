@@ -7,10 +7,11 @@
 //! this computer (download, then upload).
 //!
 //! Lanes are connections, each tied to one remote ("Xbins" or one FTP
-//! server). Each Xbins login allows one FTP session, so every Xbins lane
-//! gets its own login from the bot, and Xbins browsing shares those lanes:
-//! if none is idle, the first one pauses its download (keeping the `.part`
-//! file), lists the folder, and the download resumes. FTP servers cost
+//! server). Xbins gets exactly one: each login from the bot allows one FTP
+//! session, and Xbins' FTP server refuses a second session at the same
+//! time, even with a second login from the bot. So
+//! browsing shares it: the download pauses (keeping the `.part` file), the
+//! folder is listed, and the download resumes. FTP servers cost
 //! nothing to connect to, so each gets a transfer lane and a separate
 //! browse lane, opened when needed and closed when idle.
 //!
@@ -30,8 +31,6 @@ use tokio::sync::{mpsc, oneshot};
 use crate::ftp::{self, Entry, EntryKind, Outcome};
 use crate::irc::{HandshakeOptions, IrcEvent};
 
-/// The most Xbins connections a user can choose.
-pub const MAX_LANES: usize = 3;
 /// A job that fails this many times in a row is marked failed.
 pub const MAX_ATTEMPTS: u32 = 5;
 const KEEPALIVE: Duration = Duration::from_secs(45);
@@ -203,8 +202,6 @@ pub enum Event {
 }
 
 pub struct EngineConfig {
-    /// Xbins connections, 1 to [`MAX_LANES`].
-    pub lanes: usize,
     pub handshake: HandshakeOptions,
     /// Where the queue is saved between runs; `None` keeps it in memory.
     pub queue_file: Option<PathBuf>,
@@ -222,7 +219,6 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            lanes: 1,
             handshake: HandshakeOptions::default(),
             queue_file: crate::config_dir().map(|d| d.join("queue.json")),
             staging_dir: crate::cache_dir().join("staging"),
@@ -254,7 +250,6 @@ enum Command {
     RetryFailed,
     ClearFinished,
     SetPaused(bool),
-    SetLanes(usize),
     SetServers(Vec<FtpServer>),
     SetExtract {
         extract: bool,
@@ -319,9 +314,6 @@ impl Engine {
     pub fn set_paused(&self, paused: bool) {
         self.send(Command::SetPaused(paused));
     }
-    pub fn set_lanes(&self, lanes: usize) {
-        self.send(Command::SetLanes(lanes));
-    }
     /// The FTP servers jobs and browsing may use, with their passwords.
     pub fn set_servers(&self, servers: Vec<FtpServer>) {
         self.send(Command::SetServers(servers));
@@ -364,9 +356,6 @@ struct LaneSlot {
     busy: Option<Busy>,
     retiring: bool,
     idle_since: Instant,
-    /// Has a session (or is getting one).
-    connected: bool,
-    online: bool,
 }
 
 impl LaneSlot {
@@ -436,7 +425,6 @@ struct Scheduler {
     jobs: Vec<Job>,
     next_id: JobId,
     lanes: Vec<LaneSlot>,
-    wanted_lanes: usize,
     pending: VecDeque<(Remote, Pending)>,
     servers: HashMap<ServerId, FtpServer>,
     paused: bool,
@@ -466,7 +454,6 @@ impl Scheduler {
             jobs,
             next_id,
             lanes: Vec::new(),
-            wanted_lanes: config.lanes.clamp(1, MAX_LANES),
             pending: VecDeque::new(),
             servers: config
                 .servers
@@ -495,7 +482,7 @@ async fn run_scheduler(
     for job in &s.jobs {
         let _ = s.events.send(Event::Job(job.clone()));
     }
-    s.resize_xbins_lanes();
+    s.ensure_xbins_lane();
     s.dispatch();
     let mut tick = tokio::time::interval(TICK);
     loop {
@@ -735,11 +722,6 @@ impl Scheduler {
                 }
                 self.emit(Event::Paused(paused));
             }
-            Command::SetLanes(n) => {
-                self.wanted_lanes = n.clamp(1, MAX_LANES);
-                self.resize_xbins_lanes();
-                self.warm_next_xbins_lane();
-            }
             Command::SetServers(servers) => {
                 let new: HashMap<ServerId, FtpServer> =
                     servers.into_iter().map(|s| (s.id.clone(), s)).collect();
@@ -792,8 +774,6 @@ impl Scheduler {
                     busy: None,
                     retiring: false,
                     idle_since: Instant::now(),
-                    connected: false,
-                    online: false,
                 });
                 self.lanes.len() - 1
             }
@@ -807,69 +787,21 @@ impl Scheduler {
             busy: None,
             retiring: false,
             idle_since: Instant::now(),
-            connected: false,
-            online: false,
         };
         Some(idx)
     }
 
-    /// With more than one Xbins lane, the extra ones log in ahead of need,
-    /// one after another: each lane coming online starts the next. Asking
-    /// the bot one at a time keeps the requests spread out.
-    fn warm_next_xbins_lane(&mut self) {
-        if !self.lanes.iter().any(|l| l.at == Remote::Xbins && l.online) {
-            return;
-        }
-        if let Some(l) = self
-            .lanes
-            .iter_mut()
-            .find(|l| l.at == Remote::Xbins && l.live() && !l.connected && l.busy.is_none())
-            && let Some(tx) = &l.tx
-        {
-            l.busy = Some(Busy::Other);
-            l.connected = true;
-            let _ = tx.send(Work::Connect);
-        }
-    }
-
-    fn resize_xbins_lanes(&mut self) {
-        let is_xbins = |l: &LaneSlot| l.at == Remote::Xbins;
-        // Grow: un-retire lanes on their way out first, then add new ones.
-        while self
+    /// Xbins gets exactly one connection. The bot will hand out a second
+    /// login, but Xbins' FTP server refuses a second session while the
+    /// first is open (tested 2026-12-14), so browsing and transfers share one.
+    fn ensure_xbins_lane(&mut self) {
+        let live = self
             .lanes
             .iter()
-            .filter(|l| is_xbins(l) && l.live())
-            .count()
-            < self.wanted_lanes
-        {
-            if let Some(l) = self
-                .lanes
-                .iter_mut()
-                .find(|l| is_xbins(l) && l.tx.is_some() && l.retiring)
-            {
-                l.retiring = false;
-                continue;
-            }
+            .any(|l| l.at == Remote::Xbins && l.tx.is_some());
+        if !live {
             self.spawn_lane(Remote::Xbins, false);
         }
-        // Shrink from the end; the first Xbins lane always stays.
-        let mut excess = self
-            .lanes
-            .iter()
-            .filter(|l| is_xbins(l) && l.live())
-            .count()
-            .saturating_sub(self.wanted_lanes);
-        let first = self.lanes.iter().position(|l| is_xbins(l) && l.live());
-        for idx in (0..self.lanes.len()).rev() {
-            if excess == 0 {
-                break;
-            }
-            if Some(idx) != first && is_xbins(&self.lanes[idx]) && self.lanes[idx].live() {
-                self.lanes[idx].retiring = true;
-                excess -= 1;
-            }
-        }
-        self.retire_idle_lanes();
     }
 
     fn retire_idle_lanes(&mut self) {
@@ -1075,18 +1007,7 @@ impl Scheduler {
                 let Some(at) = self.lanes.get(lane).map(|l| l.at.clone()) else {
                     return;
                 };
-                self.lanes[lane].connected =
-                    matches!(status, LaneStatus::Online { .. } | LaneStatus::Connecting);
-                let online = matches!(status, LaneStatus::Online { .. });
-                self.lanes[lane].online = online;
-                self.emit(Event::Lane {
-                    lane,
-                    at: at.clone(),
-                    status,
-                });
-                if online && at == Remote::Xbins {
-                    self.warm_next_xbins_lane();
-                }
+                self.emit(Event::Lane { lane, at, status });
             }
             Report::Irc { lane, event } => self.emit(Event::Irc { lane, event }),
             Report::Progress {
@@ -1527,8 +1448,6 @@ enum Work {
         id: JobId,
         remote: String,
     },
-    /// Just log in, so the lane is ready when work comes.
-    Connect,
 }
 
 impl Work {
@@ -1558,7 +1477,6 @@ impl Work {
                 id,
                 result: Err(msg),
             }),
-            Work::Connect => report(Report::BrowseDone { lane }),
         }
     }
 }
@@ -1757,10 +1675,6 @@ async fn run_work(
     };
     let lost = |e: &ftp::Error| e.is_connection_problem();
     match work {
-        Work::Connect => {
-            report(Report::BrowseDone { lane });
-            false
-        }
         Work::List { path, reply } => {
             let r = session.list(&path).await;
             let gone = r.as_ref().is_err_and(lost);
@@ -1989,6 +1903,24 @@ mod tests {
             s.step(&job(local.clone(), local, false)),
             Step::Impossible(_)
         ));
+    }
+
+    /// Xbins refuses a second connection at the same time, so there is
+    /// only ever one Xbins lane.
+    #[tokio::test]
+    async fn only_one_xbins_lane() {
+        let (events, _rx) = mpsc::unbounded_channel();
+        let (mut s, _reports) = Scheduler::new(
+            EngineConfig {
+                queue_file: None,
+                ..EngineConfig::default()
+            },
+            events,
+        );
+        s.ensure_xbins_lane();
+        s.ensure_xbins_lane();
+        let xbins = s.lanes.iter().filter(|l| l.at == Remote::Xbins).count();
+        assert_eq!(xbins, 1);
     }
 
     #[test]

@@ -25,7 +25,7 @@ lists what to try and how to report problems.
 
 - Automatic Xbins login through EFnet `#xbins` (no IRC client needed)
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
-- A download queue that resumes interrupted transfers, runs several at once and retries with backoff
+- A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
 
@@ -88,7 +88,7 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | F5 | Copy to the other pane (Xbins, FTP servers and local folders, any direction except into Xbins) |
 | F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
-| F9 | Setup (theme, motion, Xbins connections, archives) |
+| F9 | Setup (theme, motion, sound, archives) |
 | F10 | Quit |
 
 ## Credits

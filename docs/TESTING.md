@@ -1,10 +1,10 @@
-# Larnax 0.1.1 test checklist
+# Larnax 0.1.2 test checklist
 
 ## Before you start
 
 Work through the sections that apply to you and tick each item that works; anything that doesn't gets a report (template at the end). Every item is worth testing at least once, but the Xbox and Xbins sections matter most.
 
-- Download Larnax 0.1.1 for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
+- Download Larnax 0.1.2 (or later) for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
 - Have ready: a modded Xbox on the same network with its FTP server running (XBMC, UnleashX, Evox or similar), its IP address, and its FTP user and password (often `xbox` / `xbox`).
 - Optional for the archive tests: 7-Zip installed (needed for .rar files).
 - Note your system (Windows / macOS / Linux and version) and your Xbox's dashboard and FTP server; every report needs them.
@@ -26,7 +26,7 @@ Each connection costs one login from the Xbins bot on IRC, so don't restart over
 - [ ] The dial-in sound plays and stops when the panes open (Setup → TEST plays it on demand). Note your speakers or headphones if it sounds wrong.
 - [ ] Esc or a click skips the connect screen; the connection still finishes in the background.
 - [ ] On a network that blocks IRC (some work or school networks), the screen turns amber with a clear message, and R retries.
-- [ ] With 2 or 3 Xbins connections set in Setup (F9), the panes open after the first login and the header shows the others coming online one at a time.
+- [ ] ~~With 2 or 3 Xbins connections set in Setup (F9), the panes open after the first login and the header shows the others coming online one at a time.~~ *Removed in 0.1.2: Xbins' FTP server refuses a second connection at the same time, so Larnax now uses one.*
 
 ## Browsing and keys
 
@@ -100,6 +100,6 @@ One report per problem, copied from this template. Screenshots of the window and
 **How often:** every time / sometimes / once
 **System:** Windows 11 / macOS 15 / Ubuntu 24.04 …
 **Xbox:** dashboard and FTP server (e.g. XBMC4Gamers, UnleashX)
-**Larnax version:** 0.1.1 (shown top left)
+**Larnax version:** 0.1.2 (shown top left)
 **Log / screenshots:**
 ```

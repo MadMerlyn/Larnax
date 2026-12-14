@@ -2199,7 +2199,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories",
  "fastrand",
@@ -2225,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-gui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "ab_glyph",
  "chrono",

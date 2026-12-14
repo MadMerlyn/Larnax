@@ -221,7 +221,6 @@ impl App {
         let (engine, mut events) = {
             let _guard = rt.enter();
             let mut config = EngineConfig {
-                lanes: settings.lanes,
                 handshake: HandshakeOptions::default(),
                 extract: settings.extract,
                 delete_archives: settings.delete_archives,
@@ -1348,7 +1347,6 @@ impl App {
             .count();
         let parts = [
             (format!("{dot} {state}"), color),
-            (format!("LANES {}", self.settings.lanes), theme::p().mid),
             (format!("▼ {}", theme::rate(rate)), theme::p().mid),
             (
                 format!(
@@ -1832,28 +1830,6 @@ impl App {
                                 .font(theme::font(12.0)),
                             );
                         }
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("XBINS CONNECTIONS").color(theme::p().dim));
-                        ui.horizontal(|ui| {
-                            for n in 1..=larnax_core::engine::MAX_LANES {
-                                if ui
-                                    .selectable_label(self.settings.lanes == n, n.to_string())
-                                    .clicked()
-                                    && self.settings.lanes != n
-                                {
-                                    self.settings.lanes = n;
-                                    self.engine.set_lanes(n);
-                                }
-                            }
-                        });
-                        ui.label(
-                            RichText::new(
-                                "Each connection is a separate login from the Xbins bot. \
-                                 With one, browsing pauses the download for a moment.",
-                            )
-                            .color(theme::p().dim)
-                            .font(theme::font(12.0)),
-                        );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             ui.checkbox(

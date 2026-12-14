@@ -31,8 +31,6 @@ pub struct Settings {
     pub extract: bool,
     /// Delete an archive once it's unpacked on this computer.
     pub delete_archives: bool,
-    /// Xbins connections, 1 to 3. Each one is a separate login from the bot.
-    pub lanes: usize,
     /// Show every IRC line in the log.
     pub raw_irc: bool,
     pub show_log: bool,
@@ -61,7 +59,6 @@ impl Default for Settings {
             sound: true,
             extract: true,
             delete_archives: false,
-            lanes: 1,
             raw_irc: false,
             show_log: false,
             panes: [
