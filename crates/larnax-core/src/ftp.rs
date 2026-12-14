@@ -1,5 +1,6 @@
-//! FTP browsing and downloads, with resume.
+//! FTP browsing, downloads (with resume), uploads and file operations.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -86,6 +87,8 @@ pub struct Entry {
 
 pub struct Session {
     ftp: AsyncFtpStream,
+    /// Folders this session has already made sure exist.
+    made: HashSet<String>,
 }
 
 impl Session {
@@ -101,7 +104,10 @@ impl Session {
             r => r?,
         }
         timed(ftp.transfer_type(FileType::Binary)).await?;
-        Ok(Self { ftp })
+        Ok(Self {
+            ftp,
+            made: HashSet::new(),
+        })
     }
 
     /// Lists a folder, sorted with folders first, then by name.
@@ -235,6 +241,114 @@ impl Session {
         fs::rename(&part, local).await?;
         progress(total, total);
         Ok(Outcome::Complete(total))
+    }
+
+    /// Uploads `local` to `remote`, making the folders above it first.
+    /// Uploads start from the beginning each time: servers differ too much
+    /// in how (and whether) they resume one.
+    pub async fn upload(
+        &mut self,
+        local: &Path,
+        remote: &str,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<Outcome> {
+        let total = fs::metadata(local).await?.len();
+        if let Some((parent, _)) = remote.rsplit_once('/')
+            && !parent.is_empty()
+        {
+            self.mkdir_all(parent).await?;
+        }
+        let mut file = fs::File::open(local).await?;
+        let mut stream = timed(self.ftp.put_with_stream(remote)).await?;
+        let mut buf = vec![0u8; CHUNK];
+        let mut done = 0u64;
+        progress(done, total);
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                match timed(self.ftp.abort(stream)).await {
+                    Ok(()) => {}
+                    Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
+                        if matches!(r.status.code(), 225 | 226 | 426) => {}
+                    Err(e) => return Err(e),
+                }
+                return Ok(Outcome::Stopped);
+            }
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            match timeout(IO_TIMEOUT, stream.write_all(&buf[..n])).await {
+                Ok(r) => r?,
+                Err(_) => return Err(Error::Timeout),
+            }
+            done += n as u64;
+            progress(done, total);
+        }
+        match timeout(IO_TIMEOUT, stream.flush()).await {
+            Ok(r) => r?,
+            Err(_) => return Err(Error::Timeout),
+        }
+        timed(stream.finish()).await?;
+        // Check the size where the server can tell us.
+        if let Ok(got) = self.size(remote).await
+            && got != total
+        {
+            return Err(Error::SizeMismatch {
+                expected: total,
+                got,
+            });
+        }
+        progress(total, total);
+        Ok(Outcome::Complete(total))
+    }
+
+    /// Makes `path` and any folders above it that are missing.
+    pub async fn mkdir_all(&mut self, path: &str) -> Result<()> {
+        let mut cur = String::new();
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            cur.push('/');
+            cur.push_str(part);
+            if self.made.contains(&cur) {
+                continue;
+            }
+            // Fails when the folder exists already, which is fine; a real
+            // problem shows up when the upload itself is refused.
+            let _ = timed(self.ftp.mkdir(&cur)).await;
+            self.made.insert(cur.clone());
+        }
+        Ok(())
+    }
+
+    pub async fn mkdir(&mut self, path: &str) -> Result<()> {
+        timed(self.ftp.mkdir(path)).await
+    }
+
+    pub async fn rename(&mut self, from: &str, to: &str) -> Result<()> {
+        timed(self.ftp.rename(from, to)).await
+    }
+
+    pub async fn delete_file(&mut self, path: &str) -> Result<()> {
+        timed(self.ftp.rm(path)).await
+    }
+
+    /// Deletes a folder and everything in it.
+    pub async fn delete_dir_all(&mut self, path: &str) -> Result<()> {
+        let entries = self.list(path).await?;
+        for e in entries {
+            let child = join(path, &e.name);
+            match e.kind {
+                EntryKind::Dir => Box::pin(self.delete_dir_all(&child)).await?,
+                EntryKind::File | EntryKind::Symlink => self.delete_file(&child).await?,
+            }
+        }
+        // Step out of the folder first: some servers won't remove the
+        // current directory.
+        timed(self.ftp.cwd("/")).await?;
+        timed(self.ftp.rmdir(path)).await?;
+        let inside = format!("{}/", path.trim_end_matches('/'));
+        self.made.retain(|m| m != path && !m.starts_with(&inside));
+        Ok(())
     }
 
     pub async fn quit(mut self) {

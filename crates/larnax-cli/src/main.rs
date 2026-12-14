@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
-use larnax_core::engine::{Engine, EngineConfig, Event, Job, JobState, LaneStatus};
+use larnax_core::engine::{Engine, EngineConfig, Event, Job, JobState, LaneStatus, Loc, Remote};
 use larnax_core::ftp::{self, EntryKind};
 use larnax_core::{HandshakeOptions, IrcEvent};
 use tokio::sync::mpsc;
@@ -84,6 +84,7 @@ async fn main() -> Result<()> {
         lanes: cli.lanes,
         handshake: HandshakeOptions::default(),
         queue_file: None,
+        ..EngineConfig::default()
     };
     let (engine, events) = Engine::start(config);
     let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
@@ -110,7 +111,7 @@ async fn main() -> Result<()> {
 
 async fn ls(engine: &Engine, path: &str) -> Result<()> {
     let entries = engine
-        .list(path)
+        .list(Remote::Xbins, path)
         .await
         .map_err(anyhow::Error::msg)
         .with_context(|| format!("listing {path}"))?;
@@ -145,11 +146,19 @@ async fn get(
             .rsplit_once('/')
             .context("give a full path, like /XBOX/file.zip")?;
         let parent = if parent.is_empty() { "/" } else { parent };
-        let entries = engine.list(parent).await.map_err(anyhow::Error::msg)?;
+        let entries = engine
+            .list(Remote::Xbins, parent)
+            .await
+            .map_err(anyhow::Error::msg)?;
         let Some(entry) = entries.iter().find(|e| e.name == name) else {
             bail!("{remote}: not found in {parent}");
         };
-        engine.enqueue(trimmed, entry.kind == EntryKind::Dir, entry.size, to);
+        engine.enqueue(
+            Loc::Remote(Remote::Xbins, trimmed.to_string()),
+            entry.kind == EntryKind::Dir,
+            entry.size,
+            Loc::Local(to.to_path_buf()),
+        );
     }
 
     let mut states: HashMap<u64, JobState> = HashMap::new();
@@ -166,7 +175,7 @@ async fn get(
                     browse_at = None;
                     let t = Instant::now();
                     eprintln!("\n[browse] listing {path} during the download...");
-                    match engine.list(&path).await {
+                    match engine.list(Remote::Xbins, &path).await {
                         Ok(e) => eprintln!("[browse] {} entries in {:.1}s; download resumes", e.len(), t.elapsed().as_secs_f64()),
                         Err(e) => eprintln!("[browse] failed: {e}"),
                     }
@@ -215,7 +224,7 @@ async fn print_events(
     let mut last_state: HashMap<u64, String> = HashMap::new();
     while let Some(ev) = events.recv().await {
         match ev {
-            Event::Lane { lane, status } => match status {
+            Event::Lane { lane, status, .. } => match status {
                 LaneStatus::Off => eprintln!("[lane {lane}] offline"),
                 LaneStatus::Connecting => eprintln!("[lane {lane}] connecting to Xbins..."),
                 LaneStatus::Online { user } => {
@@ -236,7 +245,7 @@ async fn print_events(
                                 human(*done),
                                 human(*total),
                                 human(*rate as u64),
-                                short(&job.remote)
+                                short(&job_path(&job))
                             );
                         }
                         "active".to_string()
@@ -251,7 +260,7 @@ async fn print_events(
                 };
                 if last_state.get(&job.id) != Some(&label) {
                     if label != "active" || job.is_dir {
-                        eprintln!("\n  #{} {}: {label}", job.id, short(&job.remote));
+                        eprintln!("\n  #{} {}: {label}", job.id, short(&job_path(&job)));
                     }
                     last_state.insert(job.id, label);
                 }
@@ -375,7 +384,7 @@ async fn crawl(
     let (mut dirs, mut files, mut bytes, mut errors) = (0u64, 0u64, 0u64, 0u64);
     let mut queue = VecDeque::from([(root.to_string(), 0usize)]);
     while let Some((dir, depth)) = queue.pop_front() {
-        let entries = match engine.list(&dir).await {
+        let entries = match engine.list(Remote::Xbins, &dir).await {
             Ok(e) => e,
             Err(e) => {
                 errors += 1;
@@ -448,5 +457,12 @@ fn human(n: u64) -> String {
         format!("{n} B")
     } else {
         format!("{v:.1} {}", UNITS[i])
+    }
+}
+
+fn job_path(job: &Job) -> String {
+    match &job.src {
+        Loc::Remote(_, p) => p.clone(),
+        Loc::Local(p) => p.display().to_string(),
     }
 }

@@ -6,7 +6,9 @@
 mod app;
 mod pane;
 mod rain;
+mod servers;
 mod settings;
+mod sound;
 mod theme;
 
 fn main() -> eframe::Result {

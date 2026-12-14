@@ -1,16 +1,24 @@
-//! The transfer engine: Xbins connections ("lanes"), the download queue,
-//! retries, and browsing.
+//! The transfer engine: connections ("lanes"), the queue, retries, browsing
+//! and file operations, for Xbins and any number of plain FTP servers.
 //!
-//! Each Xbins login allows one FTP session, so every lane gets its own login
-//! from the bot. Lane 0 always exists. Browsing uses any idle lane; if none
-//! is idle, lane 0 pauses its download (keeping the `.part` file), lists the
-//! folder, and the download resumes from where it stopped.
+//! A job copies a file or folder from one place to another: Xbins or an
+//! FTP server to this computer (download), this computer to an FTP server
+//! (upload), or between two servers, which goes through a staging file on
+//! this computer (download, then upload).
+//!
+//! Lanes are connections, each tied to one remote ("Xbins" or one FTP
+//! server). Each Xbins login allows one FTP session, so every Xbins lane
+//! gets its own login from the bot, and Xbins browsing shares those lanes:
+//! if none is idle, the first one pauses its download (keeping the `.part`
+//! file), lists the folder, and the download resumes. FTP servers cost
+//! nothing to connect to, so each gets a transfer lane and a separate
+//! browse lane, opened when needed and closed when idle.
 //!
 //! The scheduler task owns all state. Lanes are tasks that do one piece of
 //! work at a time and report back; nothing is shared but channels and the
-//! per-download stop flags.
+//! per-transfer stop flags.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,9 +37,82 @@ pub const MAX_ATTEMPTS: u32 = 5;
 const KEEPALIVE: Duration = Duration::from_secs(45);
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_secs(1);
+/// FTP lanes with nothing to do close after this long.
+const FTP_IDLE: Duration = Duration::from_secs(30);
 
 pub type JobId = u64;
+pub type ServerId = String;
 type ListReply = oneshot::Sender<Result<Vec<Entry>, String>>;
+type OpReply = oneshot::Sender<Result<(), String>>;
+
+/// Somewhere other than this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Remote {
+    Xbins,
+    Ftp(ServerId),
+}
+
+/// A file or folder: on this computer, or a path on a remote.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Loc {
+    Local(PathBuf),
+    Remote(Remote, String),
+}
+
+impl Loc {
+    /// The last part of the path.
+    pub fn name(&self) -> String {
+        match self {
+            Loc::Local(p) => p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            Loc::Remote(_, p) => p
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        }
+    }
+
+    /// `name` inside this folder. Local names are made safe for the disk.
+    pub fn join(&self, name: &str) -> Loc {
+        match self {
+            Loc::Local(p) => Loc::Local(p.join(safe_local_name(name))),
+            Loc::Remote(r, p) => Loc::Remote(r.clone(), ftp::join(p, name)),
+        }
+    }
+
+    pub fn remote(&self) -> Option<&Remote> {
+        match self {
+            Loc::Local(_) => None,
+            Loc::Remote(r, _) => Some(r),
+        }
+    }
+}
+
+/// An FTP server the user has saved. The password is never written to
+/// disk by the engine; the app keeps it in the system keychain.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FtpServer {
+    pub id: ServerId,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    #[serde(skip)]
+    pub password: String,
+}
+
+/// A change to files on an FTP server.
+#[derive(Clone, Debug)]
+pub enum FsOp {
+    Mkdir(String),
+    Rename { from: String, to: String },
+    Delete { path: String, is_dir: bool },
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum JobState {
@@ -41,6 +122,9 @@ pub enum JobState {
         done: u64,
         total: u64,
         rate: f64,
+        /// Sending to a server (rather than fetching).
+        #[serde(default)]
+        upload: bool,
     },
     Retrying {
         attempt: u32,
@@ -61,16 +145,20 @@ impl JobState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub id: JobId,
-    /// Path on Xbins.
-    pub remote: String,
-    /// Where it goes on this computer.
-    pub local: PathBuf,
+    pub src: Loc,
+    pub dst: Loc,
     pub is_dir: bool,
     /// Size from the listing (0 for folders).
     pub size: u64,
     pub state: JobState,
     /// Failed attempts in a row.
     pub attempts: u32,
+    /// Server to server: the file has reached the staging area.
+    #[serde(default)]
+    pub staged: bool,
+    /// Folder: its contents have been queued.
+    #[serde(default)]
+    pub expanded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +176,7 @@ pub enum Event {
     Removed(JobId),
     Lane {
         lane: usize,
+        at: Remote,
         status: LaneStatus,
     },
     Irc {
@@ -103,6 +192,8 @@ pub struct EngineConfig {
     pub handshake: HandshakeOptions,
     /// Where the queue is saved between runs; `None` keeps it in memory.
     pub queue_file: Option<PathBuf>,
+    /// Where server-to-server transfers wait between download and upload.
+    pub staging_dir: PathBuf,
 }
 
 impl Default for EngineConfig {
@@ -111,26 +202,34 @@ impl Default for EngineConfig {
             lanes: 1,
             handshake: HandshakeOptions::default(),
             queue_file: crate::config_dir().map(|d| d.join("queue.json")),
+            staging_dir: crate::cache_dir().join("staging"),
         }
     }
 }
 
 enum Command {
     List {
+        at: Remote,
         path: String,
         reply: ListReply,
     },
+    Op {
+        at: Remote,
+        op: FsOp,
+        reply: OpReply,
+    },
     Enqueue {
-        remote: String,
+        src: Loc,
         is_dir: bool,
         size: u64,
-        dest_dir: PathBuf,
+        dst_dir: Loc,
     },
     Cancel(JobId),
     RetryFailed,
     ClearFinished,
     SetPaused(bool),
     SetLanes(usize),
+    SetServers(Vec<FtpServer>),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -150,23 +249,31 @@ impl Engine {
         (Engine { tx }, events_rx)
     }
 
-    /// Lists a folder on Xbins (connecting first if needed).
-    pub async fn list(&self, path: &str) -> Result<Vec<Entry>, String> {
+    /// Lists a folder on Xbins or an FTP server (connecting first if needed).
+    pub async fn list(&self, at: Remote, path: &str) -> Result<Vec<Entry>, String> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::List {
+            at,
             path: path.to_string(),
             reply,
         });
         rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
     }
 
-    /// Queues a file or folder for download into `dest_dir`.
-    pub fn enqueue(&self, remote: &str, is_dir: bool, size: u64, dest_dir: &Path) {
+    /// Makes, renames or deletes something on an FTP server.
+    pub async fn op(&self, at: Remote, op: FsOp) -> Result<(), String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::Op { at, op, reply });
+        rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
+    }
+
+    /// Queues a copy of `src` (a file or folder) into the folder `dst_dir`.
+    pub fn enqueue(&self, src: Loc, is_dir: bool, size: u64, dst_dir: Loc) {
         self.send(Command::Enqueue {
-            remote: remote.to_string(),
+            src,
             is_dir,
             size,
-            dest_dir: dest_dir.to_path_buf(),
+            dst_dir,
         });
     }
 
@@ -185,6 +292,10 @@ impl Engine {
     pub fn set_lanes(&self, lanes: usize) {
         self.send(Command::SetLanes(lanes));
     }
+    /// The FTP servers jobs and browsing may use, with their passwords.
+    pub fn set_servers(&self, servers: Vec<FtpServer>) {
+        self.send(Command::SetServers(servers));
+    }
 
     /// Stops everything, saving the queue. Unfinished downloads resume next time.
     pub async fn shutdown(&self) {
@@ -201,16 +312,83 @@ impl Engine {
 // ---------------------------------------------------------------- scheduler
 
 enum Busy {
-    List,
-    Download { id: JobId, stop: Arc<AtomicBool> },
-    Expand,
+    Browse,
+    Transfer { id: JobId, stop: Arc<AtomicBool> },
+    Other,
 }
 
 struct LaneSlot {
+    at: Remote,
+    /// FTP browse lanes only list and change files; they never transfer.
+    browse: bool,
     /// `None` once the lane has been retired.
     tx: Option<mpsc::UnboundedSender<Work>>,
     busy: Option<Busy>,
     retiring: bool,
+    idle_since: Instant,
+    /// Has a session (or is getting one).
+    connected: bool,
+    online: bool,
+}
+
+impl LaneSlot {
+    fn live(&self) -> bool {
+        self.tx.is_some() && !self.retiring
+    }
+}
+
+enum Pending {
+    List { path: String, reply: ListReply },
+    Op { op: FsOp, reply: OpReply },
+}
+
+impl Pending {
+    fn fail(self, msg: String) {
+        match self {
+            Pending::List { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            Pending::Op { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+        }
+    }
+}
+
+/// What a job needs done next.
+enum Step {
+    Download {
+        at: Remote,
+        remote: String,
+        local: PathBuf,
+    },
+    Upload {
+        at: Remote,
+        local: PathBuf,
+        remote: String,
+    },
+    ExpandRemote {
+        at: Remote,
+        path: String,
+    },
+    ExpandLocal(PathBuf),
+    Mkdir {
+        at: Remote,
+        path: String,
+    },
+    Impossible(String),
+}
+
+impl Step {
+    fn at(&self) -> Option<&Remote> {
+        match self {
+            Step::Download { at, .. }
+            | Step::Upload { at, .. }
+            | Step::ExpandRemote { at, .. }
+            | Step::Mkdir { at, .. } => Some(at),
+            Step::ExpandLocal(_) | Step::Impossible(_) => None,
+        }
+    }
 }
 
 struct Scheduler {
@@ -218,13 +396,15 @@ struct Scheduler {
     next_id: JobId,
     lanes: Vec<LaneSlot>,
     wanted_lanes: usize,
-    lists: VecDeque<(String, ListReply)>,
+    pending: VecDeque<(Remote, Pending)>,
+    servers: HashMap<ServerId, FtpServer>,
     paused: bool,
     dirty: bool,
     events: mpsc::UnboundedSender<Event>,
     reports_tx: mpsc::UnboundedSender<Report>,
     handshake: HandshakeOptions,
     queue_file: Option<PathBuf>,
+    staging_dir: PathBuf,
 }
 
 impl Scheduler {
@@ -244,13 +424,15 @@ impl Scheduler {
             next_id,
             lanes: Vec::new(),
             wanted_lanes: config.lanes.clamp(1, MAX_LANES),
-            lists: VecDeque::new(),
+            pending: VecDeque::new(),
+            servers: HashMap::new(),
             paused: false,
             dirty: false,
             events,
             reports_tx,
             handshake: config.handshake,
             queue_file: config.queue_file,
+            staging_dir: config.staging_dir,
         };
         (s, reports_rx)
     }
@@ -261,30 +443,28 @@ async fn run_scheduler(
     mut reports: mpsc::UnboundedReceiver<Report>,
     mut commands: mpsc::UnboundedReceiver<Command>,
 ) {
-    {
-        for job in &s.jobs {
-            let _ = s.events.send(Event::Job(job.clone()));
-        }
-        s.resize_lanes();
-        s.dispatch();
-        let mut tick = tokio::time::interval(TICK);
-        loop {
-            tokio::select! {
-                cmd = commands.recv() => match cmd {
-                    Some(Command::Shutdown(done)) => {
-                        s.shutdown();
-                        let _ = done.send(());
-                        return;
-                    }
-                    Some(cmd) => s.command(cmd),
-                    None => {
-                        s.shutdown();
-                        return;
-                    }
-                },
-                Some(report) = reports.recv() => s.report(report),
-                _ = tick.tick() => s.tick(),
-            }
+    for job in &s.jobs {
+        let _ = s.events.send(Event::Job(job.clone()));
+    }
+    s.resize_xbins_lanes();
+    s.dispatch();
+    let mut tick = tokio::time::interval(TICK);
+    loop {
+        tokio::select! {
+            cmd = commands.recv() => match cmd {
+                Some(Command::Shutdown(done)) => {
+                    s.shutdown();
+                    let _ = done.send(());
+                    return;
+                }
+                Some(cmd) => s.command(cmd),
+                None => {
+                    s.shutdown();
+                    return;
+                }
+            },
+            Some(report) = reports.recv() => s.report(report),
+            _ = tick.tick() => s.tick(),
         }
     }
 }
@@ -303,57 +483,136 @@ impl Scheduler {
         self.jobs.iter().position(|j| j.id == id)
     }
 
-    fn new_job(&mut self, remote: String, local: PathBuf, is_dir: bool, size: u64) -> Job {
+    fn new_job(&mut self, src: Loc, dst: Loc, is_dir: bool, size: u64) -> Job {
         let id = self.next_id;
         self.next_id += 1;
         Job {
             id,
-            remote,
-            local,
+            src,
+            dst,
             is_dir,
             size,
             state: JobState::Waiting,
             attempts: 0,
+            staged: false,
+            expanded: false,
+        }
+    }
+
+    fn staging_path(&self, job: &Job) -> PathBuf {
+        self.staging_dir
+            .join(format!("{}-{}", job.id, safe_local_name(&job.src.name())))
+    }
+
+    fn step(&self, job: &Job) -> Step {
+        if job.is_dir {
+            if !job.expanded {
+                return match &job.src {
+                    Loc::Remote(at, path) => Step::ExpandRemote {
+                        at: at.clone(),
+                        path: path.clone(),
+                    },
+                    Loc::Local(p) => Step::ExpandLocal(p.clone()),
+                };
+            }
+            return match &job.dst {
+                Loc::Remote(at, path) => Step::Mkdir {
+                    at: at.clone(),
+                    path: path.clone(),
+                },
+                Loc::Local(_) => Step::Impossible("folder already copied".into()),
+            };
+        }
+        match (&job.src, &job.dst) {
+            (Loc::Remote(at, remote), Loc::Local(local)) => Step::Download {
+                at: at.clone(),
+                remote: remote.clone(),
+                local: local.clone(),
+            },
+            (Loc::Local(local), Loc::Remote(at, remote)) => Step::Upload {
+                at: at.clone(),
+                local: local.clone(),
+                remote: remote.clone(),
+            },
+            (Loc::Remote(from, remote), Loc::Remote(to, dst)) => {
+                if job.staged {
+                    Step::Upload {
+                        at: to.clone(),
+                        local: self.staging_path(job),
+                        remote: dst.clone(),
+                    }
+                } else {
+                    Step::Download {
+                        at: from.clone(),
+                        remote: remote.clone(),
+                        local: self.staging_path(job),
+                    }
+                }
+            }
+            (Loc::Local(_), Loc::Local(_)) => {
+                Step::Impossible("copying between local folders isn't supported".into())
+            }
+        }
+    }
+
+    /// Removes a job's partial and staging files.
+    fn clean_up(&self, job: &Job) {
+        if job.is_dir {
+            return;
+        }
+        if let Loc::Local(p) = &job.dst
+            && job.src.remote().is_some()
+        {
+            let _ = std::fs::remove_file(ftp::part_path(p));
+        }
+        if job.src.remote().is_some() && job.dst.remote().is_some() {
+            let staged = self.staging_path(job);
+            let _ = std::fs::remove_file(ftp::part_path(&staged));
+            let _ = std::fs::remove_file(staged);
         }
     }
 
     fn command(&mut self, cmd: Command) {
         match cmd {
-            Command::List { path, reply } => self.lists.push_back((path, reply)),
+            Command::List { at, path, reply } => {
+                self.pending.push_back((at, Pending::List { path, reply }))
+            }
+            Command::Op { at, op, reply } => {
+                if at == Remote::Xbins {
+                    let _ = reply.send(Err("Xbins is read-only".into()));
+                } else {
+                    self.pending.push_back((at, Pending::Op { op, reply }));
+                }
+            }
             Command::Enqueue {
-                remote,
+                src,
                 is_dir,
                 size,
-                dest_dir,
+                dst_dir,
             } => {
-                let name = remote
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("download");
-                let local = dest_dir.join(safe_local_name(name));
+                let dst = dst_dir.join(&src.name());
                 let duplicate = self
                     .jobs
                     .iter()
-                    .any(|j| j.remote == remote && j.local == local && !j.state.is_finished());
+                    .any(|j| j.src == src && j.dst == dst && !j.state.is_finished());
                 if !duplicate {
-                    let job = self.new_job(remote, local, is_dir, size);
+                    let job = self.new_job(src, dst, is_dir, size);
                     self.jobs.push(job);
                     self.emit_job(self.jobs.len() - 1);
                 }
             }
             Command::Cancel(id) => {
                 if let Some(i) = self.find(id) {
-                    if matches!(self.jobs[i].state, JobState::Done(_) | JobState::Cancelled) {
+                    if self.jobs[i].state.is_finished() {
                         return;
                     }
                     let was_active = matches!(self.jobs[i].state, JobState::Active { .. });
                     self.jobs[i].state = JobState::Cancelled;
                     self.emit_job(i);
                     if was_active {
-                        self.stop_download(|busy_id| busy_id == id);
-                    } else if !self.jobs[i].is_dir {
-                        let _ = std::fs::remove_file(ftp::part_path(&self.jobs[i].local));
+                        self.stop_transfer(|busy_id| busy_id == id);
+                    } else {
+                        self.clean_up(&self.jobs[i]);
                     }
                 }
             }
@@ -378,23 +637,38 @@ impl Scheduler {
             Command::SetPaused(paused) => {
                 self.paused = paused;
                 if paused {
-                    self.stop_download(|_| true);
+                    self.stop_transfer(|_| true);
                 }
                 self.emit(Event::Paused(paused));
             }
             Command::SetLanes(n) => {
                 self.wanted_lanes = n.clamp(1, MAX_LANES);
-                self.resize_lanes();
+                self.resize_xbins_lanes();
+                self.warm_next_xbins_lane();
+            }
+            Command::SetServers(servers) => {
+                let new: HashMap<ServerId, FtpServer> =
+                    servers.into_iter().map(|s| (s.id.clone(), s)).collect();
+                // Lanes of servers that changed or went away reconnect.
+                for lane in &mut self.lanes {
+                    if let Remote::Ftp(id) = &lane.at
+                        && self.servers.get(id) != new.get(id)
+                    {
+                        lane.retiring = true;
+                    }
+                }
+                self.servers = new;
+                self.retire_idle_lanes();
             }
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
         self.dispatch();
     }
 
-    /// Sets the stop flag of every active download whose job id matches.
-    fn stop_download(&self, which: impl Fn(JobId) -> bool) {
+    /// Sets the stop flag of every active transfer whose job id matches.
+    fn stop_transfer(&self, which: impl Fn(JobId) -> bool) {
         for lane in &self.lanes {
-            if let Some(Busy::Download { id, stop }) = &lane.busy
+            if let Some(Busy::Transfer { id, stop }) = &lane.busy
                 && which(*id)
             {
                 stop.store(true, Ordering::Relaxed);
@@ -402,50 +676,94 @@ impl Scheduler {
         }
     }
 
-    fn resize_lanes(&mut self) {
-        let live = |l: &LaneSlot| l.tx.is_some() && !l.retiring;
-        // Grow: reuse retired slots first, then add new ones.
-        while self.lanes.iter().filter(|l| live(l)).count() < self.wanted_lanes {
-            let idx = match self.lanes.iter().position(|l| l.tx.is_none()) {
-                Some(i) => i,
-                None => {
-                    self.lanes.push(LaneSlot {
-                        tx: None,
-                        busy: None,
-                        retiring: false,
-                    });
-                    self.lanes.len() - 1
-                }
-            };
-            if self.lanes[idx].retiring {
-                self.lanes[idx].retiring = false;
+    fn spawn_lane(&mut self, at: Remote, browse: bool) -> Option<usize> {
+        let connect = match &at {
+            Remote::Xbins => Connect::Xbins(self.handshake.clone()),
+            Remote::Ftp(id) => Connect::Ftp(self.servers.get(id)?.clone()),
+        };
+        let idx = match self.lanes.iter().position(|l| l.tx.is_none()) {
+            Some(i) => i,
+            None => {
+                self.lanes.push(LaneSlot {
+                    at: at.clone(),
+                    browse,
+                    tx: None,
+                    busy: None,
+                    retiring: false,
+                    idle_since: Instant::now(),
+                    connected: false,
+                    online: false,
+                });
+                self.lanes.len() - 1
+            }
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(lane_task(idx, connect, rx, self.reports_tx.clone()));
+        self.lanes[idx] = LaneSlot {
+            at,
+            browse,
+            tx: Some(tx),
+            busy: None,
+            retiring: false,
+            idle_since: Instant::now(),
+            connected: false,
+            online: false,
+        };
+        Some(idx)
+    }
+
+    /// With more than one Xbins lane, the extra ones log in ahead of need,
+    /// one after another: each lane coming online starts the next. Asking
+    /// the bot one at a time keeps the requests spread out.
+    fn warm_next_xbins_lane(&mut self) {
+        if !self.lanes.iter().any(|l| l.at == Remote::Xbins && l.online) {
+            return;
+        }
+        if let Some(l) = self
+            .lanes
+            .iter_mut()
+            .find(|l| l.at == Remote::Xbins && l.live() && !l.connected && l.busy.is_none())
+            && let Some(tx) = &l.tx
+        {
+            l.busy = Some(Busy::Other);
+            l.connected = true;
+            let _ = tx.send(Work::Connect);
+        }
+    }
+
+    fn resize_xbins_lanes(&mut self) {
+        let is_xbins = |l: &LaneSlot| l.at == Remote::Xbins;
+        // Grow: un-retire lanes on their way out first, then add new ones.
+        while self
+            .lanes
+            .iter()
+            .filter(|l| is_xbins(l) && l.live())
+            .count()
+            < self.wanted_lanes
+        {
+            if let Some(l) = self
+                .lanes
+                .iter_mut()
+                .find(|l| is_xbins(l) && l.tx.is_some() && l.retiring)
+            {
+                l.retiring = false;
                 continue;
             }
-            let (tx, rx) = mpsc::unbounded_channel();
-            tokio::spawn(lane_task(
-                idx,
-                rx,
-                self.reports_tx.clone(),
-                self.handshake.clone(),
-            ));
-            self.lanes[idx] = LaneSlot {
-                tx: Some(tx),
-                busy: None,
-                retiring: false,
-            };
+            self.spawn_lane(Remote::Xbins, false);
         }
-        // Shrink from the end; lane 0 always stays.
+        // Shrink from the end; the first Xbins lane always stays.
         let mut excess = self
             .lanes
             .iter()
-            .filter(|l| live(l))
+            .filter(|l| is_xbins(l) && l.live())
             .count()
             .saturating_sub(self.wanted_lanes);
-        for idx in (1..self.lanes.len()).rev() {
+        let first = self.lanes.iter().position(|l| is_xbins(l) && l.live());
+        for idx in (0..self.lanes.len()).rev() {
             if excess == 0 {
                 break;
             }
-            if live(&self.lanes[idx]) {
+            if Some(idx) != first && is_xbins(&self.lanes[idx]) && self.lanes[idx].live() {
                 self.lanes[idx].retiring = true;
                 excess -= 1;
             }
@@ -459,20 +777,72 @@ impl Scheduler {
             if lane.retiring && lane.busy.is_none() && lane.tx.is_some() {
                 lane.tx = None; // ends the lane task, which quits its session
                 lane.retiring = false;
+                let at = lane.at.clone();
                 self.emit(Event::Lane {
                     lane: idx,
+                    at,
                     status: LaneStatus::Off,
                 });
             } else if lane.retiring
-                && let Some(Busy::Download { stop, .. }) = &lane.busy
+                && let Some(Busy::Transfer { stop, .. }) = &lane.busy
             {
                 stop.store(true, Ordering::Relaxed);
             }
         }
     }
 
-    /// Hands out work to idle lanes: folder listings first, then the queue.
+    /// Opens FTP lanes that work is waiting for.
+    fn open_ftp_lanes(&mut self) {
+        let mut want: Vec<(Remote, bool)> = Vec::new();
+        for (at, _) in &self.pending {
+            if matches!(at, Remote::Ftp(_)) {
+                want.push((at.clone(), true));
+            }
+        }
+        if !self.paused {
+            for job in &self.jobs {
+                if job.state == JobState::Waiting
+                    && let Some(at @ Remote::Ftp(_)) = self.step(job).at()
+                {
+                    want.push((at.clone(), false));
+                }
+            }
+        }
+        for (at, browse) in want {
+            let open = self
+                .lanes
+                .iter()
+                .any(|l| l.live() && l.at == at && l.browse == browse);
+            if open {
+                continue;
+            }
+            if self.spawn_lane(at.clone(), browse).is_none() {
+                self.server_missing(&at);
+            }
+        }
+    }
+
+    /// Fails everything waiting on a server that's no longer saved.
+    fn server_missing(&mut self, at: &Remote) {
+        let msg = "that FTP server is no longer saved".to_string();
+        let (gone, kept): (Vec<_>, Vec<_>) = self.pending.drain(..).partition(|(a, _)| a == at);
+        self.pending = kept.into();
+        for (_, p) in gone {
+            p.fail(msg.clone());
+        }
+        for i in 0..self.jobs.len() {
+            if self.jobs[i].state == JobState::Waiting && self.step(&self.jobs[i]).at() == Some(at)
+            {
+                self.jobs[i].state = JobState::Failed(msg.clone());
+                self.emit_job(i);
+            }
+        }
+    }
+
+    /// Hands out work to idle lanes: browsing first, then the queue.
     fn dispatch(&mut self) {
+        self.run_local_steps();
+        self.open_ftp_lanes();
         for idx in 0..self.lanes.len() {
             if self.lanes[idx].busy.is_some() || self.lanes[idx].retiring {
                 continue;
@@ -480,60 +850,136 @@ impl Scheduler {
             let Some(tx) = self.lanes[idx].tx.clone() else {
                 continue;
             };
+            let at = self.lanes[idx].at.clone();
+            let browse = self.lanes[idx].browse;
 
-            if let Some((path, reply)) = self.lists.pop_front() {
-                self.lanes[idx].busy = Some(Busy::List);
-                let _ = tx.send(Work::List { path, reply });
+            // Xbins lanes browse too; FTP servers have their own browse lanes.
+            if (browse || at == Remote::Xbins)
+                && let Some(pos) = self.pending.iter().position(|(a, _)| *a == at)
+            {
+                let (_, p) = self.pending.remove(pos).expect("found above");
+                self.lanes[idx].busy = Some(Busy::Browse);
+                let _ = tx.send(match p {
+                    Pending::List { path, reply } => Work::List { path, reply },
+                    Pending::Op { op, reply } => Work::Op { op, reply },
+                });
                 continue;
             }
-            if self.paused {
+            if browse || self.paused {
                 continue;
             }
-            let Some(i) = self.jobs.iter().position(|j| j.state == JobState::Waiting) else {
+            let Some(i) = self
+                .jobs
+                .iter()
+                .position(|j| j.state == JobState::Waiting && self.step(j).at() == Some(&at))
+            else {
                 continue;
             };
-            let job = &mut self.jobs[i];
-            job.state = JobState::Active {
+            let step = self.step(&self.jobs[i]);
+            let id = self.jobs[i].id;
+            let upload = matches!(step, Step::Upload { .. });
+            let total = self.jobs[i].size;
+            self.jobs[i].state = JobState::Active {
                 lane: idx,
                 done: 0,
-                total: job.size,
+                total,
                 rate: 0.0,
+                upload,
             };
-            let work = if job.is_dir {
-                self.lanes[idx].busy = Some(Busy::Expand);
-                Work::Expand {
-                    id: job.id,
-                    remote: job.remote.clone(),
+            let work = match step {
+                Step::Download { remote, local, .. } => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    self.lanes[idx].busy = Some(Busy::Transfer {
+                        id,
+                        stop: stop.clone(),
+                    });
+                    Work::Download {
+                        id,
+                        remote,
+                        local,
+                        stop,
+                    }
                 }
-            } else {
-                let stop = Arc::new(AtomicBool::new(false));
-                self.lanes[idx].busy = Some(Busy::Download {
-                    id: job.id,
-                    stop: stop.clone(),
-                });
-                Work::Download {
-                    id: job.id,
-                    remote: job.remote.clone(),
-                    local: job.local.clone(),
-                    stop,
+                Step::Upload { local, remote, .. } => {
+                    let stop = Arc::new(AtomicBool::new(false));
+                    self.lanes[idx].busy = Some(Busy::Transfer {
+                        id,
+                        stop: stop.clone(),
+                    });
+                    Work::Upload {
+                        id,
+                        local,
+                        remote,
+                        stop,
+                    }
                 }
+                Step::ExpandRemote { path, .. } => {
+                    self.lanes[idx].busy = Some(Busy::Other);
+                    Work::Expand { id, remote: path }
+                }
+                Step::Mkdir { path, .. } => {
+                    self.lanes[idx].busy = Some(Busy::Other);
+                    Work::Mkdir { id, remote: path }
+                }
+                Step::ExpandLocal(_) | Step::Impossible(_) => unreachable!("no lane"),
             };
             let _ = tx.send(work);
             self.emit_job(i);
         }
-        // Someone is waiting to browse and every lane is busy: pause lane 0's
-        // download so it can list the folder.
-        if !self.lists.is_empty()
-            && let Some(Busy::Download { stop, .. }) =
-                self.lanes.first().and_then(|l| l.busy.as_ref())
+        // Someone is waiting to browse Xbins and every Xbins lane is busy:
+        // pause the first one's download so it can list the folder.
+        if self.pending.iter().any(|(a, _)| *a == Remote::Xbins)
+            && let Some(Busy::Transfer { stop, .. }) = self
+                .lanes
+                .iter()
+                .find(|l| l.at == Remote::Xbins && l.live())
+                .and_then(|l| l.busy.as_ref())
         {
             stop.store(true, Ordering::Relaxed);
         }
     }
 
+    /// Steps that need no connection: listing local folders, and jobs
+    /// that can't be done at all.
+    fn run_local_steps(&mut self) {
+        let mut i = 0;
+        while i < self.jobs.len() {
+            if self.jobs[i].state == JobState::Waiting {
+                match self.step(&self.jobs[i]) {
+                    Step::ExpandLocal(dir) => {
+                        let result = read_local_dir(&dir);
+                        self.expanded(i, result);
+                    }
+                    Step::Impossible(msg) => {
+                        self.jobs[i].state = JobState::Failed(msg);
+                        self.emit_job(i);
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+    }
+
     fn report(&mut self, report: Report) {
         match report {
-            Report::Status { lane, status } => self.emit(Event::Lane { lane, status }),
+            Report::Status { lane, status } => {
+                let Some(at) = self.lanes.get(lane).map(|l| l.at.clone()) else {
+                    return;
+                };
+                self.lanes[lane].connected =
+                    matches!(status, LaneStatus::Online { .. } | LaneStatus::Connecting);
+                let online = matches!(status, LaneStatus::Online { .. });
+                self.lanes[lane].online = online;
+                self.emit(Event::Lane {
+                    lane,
+                    at: at.clone(),
+                    status,
+                });
+                if online && at == Remote::Xbins {
+                    self.warm_next_xbins_lane();
+                }
+            }
             Report::Irc { lane, event } => self.emit(Event::Irc { lane, event }),
             Report::Progress {
                 id,
@@ -543,30 +989,42 @@ impl Scheduler {
                 rate,
             } => {
                 if let Some(i) = self.find(id)
-                    && matches!(self.jobs[i].state, JobState::Active { .. })
+                    && let JobState::Active { upload, .. } = self.jobs[i].state
                 {
                     self.jobs[i].state = JobState::Active {
                         lane,
                         done,
                         total,
                         rate,
+                        upload,
                     };
                     // Progress alone doesn't need saving.
                     let _ = self.events.send(Event::Job(self.jobs[i].clone()));
                 }
             }
-            Report::ListDone { lane } => self.lane_idle(lane),
-            Report::Downloaded { lane, id, result } => {
+            Report::BrowseDone { lane } => self.lane_idle(lane),
+            Report::Transferred { lane, id, result } => {
                 self.lane_idle(lane);
                 let Some(i) = self.find(id) else { return };
                 if self.jobs[i].state == JobState::Cancelled {
-                    let _ = std::fs::remove_file(ftp::part_path(&self.jobs[i].local));
+                    self.clean_up(&self.jobs[i]);
                     return;
                 }
                 match result {
                     Ok(Outcome::Complete(bytes)) => {
-                        self.jobs[i].state = JobState::Done(bytes);
-                        self.jobs[i].attempts = 0;
+                        let job = &mut self.jobs[i];
+                        let two_step = job.src.remote().is_some() && job.dst.remote().is_some();
+                        job.attempts = 0;
+                        if two_step && !job.staged {
+                            // Fetched to the staging area; now send it on.
+                            job.staged = true;
+                            job.state = JobState::Waiting;
+                        } else {
+                            job.state = JobState::Done(bytes);
+                            if two_step {
+                                let _ = std::fs::remove_file(self.staging_path(&self.jobs[i]));
+                            }
+                        }
                         self.emit_job(i);
                     }
                     // Paused, preempted for browsing, or the lane is retiring.
@@ -583,39 +1041,73 @@ impl Scheduler {
                 if self.jobs[i].state == JobState::Cancelled {
                     return;
                 }
+                self.expanded(i, result);
+            }
+            Report::Made { lane, id, result } => {
+                self.lane_idle(lane);
+                let Some(i) = self.find(id) else { return };
+                if self.jobs[i].state == JobState::Cancelled {
+                    return;
+                }
                 match result {
-                    Ok(entries) => {
-                        let parent = self.jobs[i].clone();
-                        let _ = std::fs::create_dir_all(&parent.local);
-                        let children: Vec<Job> = entries
-                            .into_iter()
-                            .filter(|e| e.kind != EntryKind::Symlink)
-                            .map(|e| {
-                                let remote = ftp::join(&parent.remote, &e.name);
-                                let local = parent.local.join(safe_local_name(&e.name));
-                                self.new_job(remote, local, e.kind == EntryKind::Dir, e.size)
-                            })
-                            .collect();
-                        // Announce the contents before marking the folder done,
-                        // so nobody sees "all finished" in between.
-                        let n = children.len();
-                        self.jobs.splice(i + 1..i + 1, children);
-                        for k in i + 1..i + 1 + n {
-                            self.emit_job(k);
-                        }
+                    Ok(()) => {
                         self.jobs[i].state = JobState::Done(0);
                         self.emit_job(i);
                     }
-                    Err(error) => self.job_failed(i, error),
+                    Err(e) => self.job_failed(i, e),
                 }
             }
         }
         self.dispatch();
     }
 
+    /// A folder's contents arrived: queue them right after it.
+    fn expanded(&mut self, i: usize, result: Result<Vec<Entry>, String>) {
+        match result {
+            Ok(entries) => {
+                let parent = self.jobs[i].clone();
+                if let Loc::Local(dir) = &parent.dst {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let children: Vec<Job> = entries
+                    .into_iter()
+                    .filter(|e| e.kind != EntryKind::Symlink)
+                    .map(|e| {
+                        let src = match &parent.src {
+                            Loc::Local(p) => Loc::Local(p.join(&e.name)),
+                            Loc::Remote(r, p) => Loc::Remote(r.clone(), ftp::join(p, &e.name)),
+                        };
+                        let dst = parent.dst.join(&e.name);
+                        self.new_job(src, dst, e.kind == EntryKind::Dir, e.size)
+                    })
+                    .collect();
+                // Announce the contents before marking the folder done, so
+                // nobody sees "all finished" in between.
+                let n = children.len();
+                self.jobs.splice(i + 1..i + 1, children);
+                for k in i + 1..i + 1 + n {
+                    self.emit_job(k);
+                }
+                let job = &mut self.jobs[i];
+                job.expanded = true;
+                job.attempts = 0;
+                // A folder on a server still has to be made there (it may be
+                // empty); a local one exists now.
+                job.state = if job.dst.remote().is_some() {
+                    JobState::Waiting
+                } else {
+                    JobState::Done(0)
+                };
+                self.emit_job(i);
+            }
+            Err(error) => self.job_failed(i, error),
+        }
+    }
+
     fn lane_idle(&mut self, lane: usize) {
         if let Some(slot) = self.lanes.get_mut(lane) {
             slot.busy = None;
+            slot.idle_since = Instant::now();
         }
         self.retire_idle_lanes();
     }
@@ -647,6 +1139,27 @@ impl Scheduler {
                 changed = true;
             }
         }
+        // Close FTP lanes nothing has needed for a while.
+        for idx in 0..self.lanes.len() {
+            let l = &self.lanes[idx];
+            if matches!(l.at, Remote::Ftp(_))
+                && l.live()
+                && l.busy.is_none()
+                && l.idle_since.elapsed() >= FTP_IDLE
+            {
+                let at = l.at.clone();
+                let needed = !l.browse
+                    && !self.paused
+                    && self
+                        .jobs
+                        .iter()
+                        .any(|j| j.state == JobState::Waiting && self.step(j).at() == Some(&at));
+                if !needed {
+                    self.lanes[idx].retiring = true;
+                }
+            }
+        }
+        self.retire_idle_lanes();
         if changed {
             self.dispatch();
         }
@@ -663,7 +1176,7 @@ impl Scheduler {
     }
 
     fn shutdown(&mut self) {
-        self.stop_download(|_| true);
+        self.stop_transfer(|_| true);
         for lane in &mut self.lanes {
             lane.tx = None;
         }
@@ -697,10 +1210,30 @@ pub fn safe_local_name(name: &str) -> String {
     }
 }
 
+fn read_local_dir(dir: &Path) -> Result<Vec<Entry>, String> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        out.push(Entry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            kind: if meta.is_dir() {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            },
+            size: if meta.is_dir() { 0 } else { meta.len() },
+            modified: meta.modified().ok(),
+        });
+    }
+    Ok(out)
+}
+
 fn load_queue(path: &Path) -> Vec<Job> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+    // A queue saved by an older version that can't be read is dropped.
     let mut jobs: Vec<Job> = serde_json::from_str(&text).unwrap_or_default();
     for job in &mut jobs {
         if matches!(
@@ -734,16 +1267,64 @@ enum Work {
         path: String,
         reply: ListReply,
     },
+    Op {
+        op: FsOp,
+        reply: OpReply,
+    },
     Download {
         id: JobId,
         remote: String,
         local: PathBuf,
         stop: Arc<AtomicBool>,
     },
+    Upload {
+        id: JobId,
+        local: PathBuf,
+        remote: String,
+        stop: Arc<AtomicBool>,
+    },
     Expand {
         id: JobId,
         remote: String,
     },
+    Mkdir {
+        id: JobId,
+        remote: String,
+    },
+    /// Just log in, so the lane is ready when work comes.
+    Connect,
+}
+
+impl Work {
+    /// Reports that this work failed before it could start.
+    fn fail(self, lane: usize, msg: String, report: impl Fn(Report)) {
+        match self {
+            Work::List { reply, .. } => {
+                let _ = reply.send(Err(msg));
+                report(Report::BrowseDone { lane });
+            }
+            Work::Op { reply, .. } => {
+                let _ = reply.send(Err(msg));
+                report(Report::BrowseDone { lane });
+            }
+            Work::Download { id, .. } | Work::Upload { id, .. } => report(Report::Transferred {
+                lane,
+                id,
+                result: Err(msg),
+            }),
+            Work::Expand { id, .. } => report(Report::Expanded {
+                lane,
+                id,
+                result: Err(msg),
+            }),
+            Work::Mkdir { id, .. } => report(Report::Made {
+                lane,
+                id,
+                result: Err(msg),
+            }),
+            Work::Connect => report(Report::BrowseDone { lane }),
+        }
+    }
 }
 
 enum Report {
@@ -762,10 +1343,10 @@ enum Report {
         total: u64,
         rate: f64,
     },
-    ListDone {
+    BrowseDone {
         lane: usize,
     },
-    Downloaded {
+    Transferred {
         lane: usize,
         id: JobId,
         result: Result<Outcome, String>,
@@ -775,20 +1356,93 @@ enum Report {
         id: JobId,
         result: Result<Vec<Entry>, String>,
     },
+    Made {
+        lane: usize,
+        id: JobId,
+        result: Result<(), String>,
+    },
 }
 
-/// One Xbins connection. Connects when first given work, keeps the session
-/// alive while idle, and reconnects (with a fresh login) after a failure.
+/// How a lane gets its session.
+enum Connect {
+    Xbins(HandshakeOptions),
+    Ftp(FtpServer),
+}
+
+/// A lane's live session. An Xbins one keeps its IRC presence with it.
+enum Conn {
+    Xbins(crate::XbinsConnection),
+    Ftp(ftp::Session, String),
+}
+
+impl Conn {
+    fn session(&mut self) -> &mut ftp::Session {
+        match self {
+            Conn::Xbins(c) => &mut c.session,
+            Conn::Ftp(s, _) => s,
+        }
+    }
+
+    fn user(&self) -> String {
+        match self {
+            Conn::Xbins(c) => c.login.user.clone(),
+            Conn::Ftp(_, user) => user.clone(),
+        }
+    }
+
+    async fn quit(self) {
+        match self {
+            Conn::Xbins(c) => c.session.quit().await,
+            Conn::Ftp(s, _) => s.quit().await,
+        }
+    }
+}
+
+async fn connect(
+    lane: usize,
+    how: &Connect,
+    reports: &mpsc::UnboundedSender<Report>,
+) -> Result<Conn, String> {
+    match how {
+        Connect::Xbins(handshake) => {
+            let (irc_tx, mut irc_rx) = mpsc::unbounded_channel();
+            let forward = reports.clone();
+            tokio::spawn(async move {
+                while let Some(event) = irc_rx.recv().await {
+                    let _ = forward.send(Report::Irc { lane, event });
+                }
+            });
+            crate::connect_xbins(handshake, Some(irc_tx))
+                .await
+                .map(Conn::Xbins)
+                .map_err(|e| format!("connect: {e}"))
+        }
+        Connect::Ftp(server) => {
+            let user = if server.user.is_empty() {
+                "anonymous"
+            } else {
+                &server.user
+            };
+            ftp::Session::connect(&server.host, server.port, user, &server.password)
+                .await
+                .map(|s| Conn::Ftp(s, user.to_string()))
+                .map_err(|e| format!("connect to {}: {e}", server.name))
+        }
+    }
+}
+
+/// One connection. Connects when first given work, keeps the session alive
+/// while idle, and reconnects after a failure.
 async fn lane_task(
     lane: usize,
+    how: Connect,
     mut work_rx: mpsc::UnboundedReceiver<Work>,
     reports: mpsc::UnboundedSender<Report>,
-    handshake: HandshakeOptions,
 ) {
     let report = |r: Report| {
         let _ = reports.send(r);
     };
-    let mut conn: Option<crate::XbinsConnection> = None;
+    let mut conn: Option<Conn> = None;
 
     loop {
         let work = tokio::select! {
@@ -798,7 +1452,7 @@ async fn lane_task(
             },
             _ = tokio::time::sleep(KEEPALIVE), if conn.is_some() => {
                 if let Some(c) = conn.as_mut()
-                    && c.session.noop().await.is_err()
+                    && c.session().noop().await.is_err()
                 {
                     conn = None;
                     report(Report::Status { lane, status: LaneStatus::Off });
@@ -812,104 +1466,26 @@ async fn lane_task(
                 lane,
                 status: LaneStatus::Connecting,
             });
-            let (irc_tx, mut irc_rx) = mpsc::unbounded_channel();
-            let forward = reports.clone();
-            tokio::spawn(async move {
-                while let Some(event) = irc_rx.recv().await {
-                    let _ = forward.send(Report::Irc { lane, event });
-                }
-            });
-            match crate::connect_xbins(&handshake, Some(irc_tx)).await {
+            match connect(lane, &how, &reports).await {
                 Ok(c) => {
                     report(Report::Status {
                         lane,
-                        status: LaneStatus::Online {
-                            user: c.login.user.clone(),
-                        },
+                        status: LaneStatus::Online { user: c.user() },
                     });
                     conn = Some(c);
                 }
-                Err(e) => {
-                    let msg = format!("connect: {e}");
+                Err(msg) => {
                     report(Report::Status {
                         lane,
                         status: LaneStatus::Error(msg.clone()),
                     });
-                    match work {
-                        Work::List { reply, .. } => {
-                            let _ = reply.send(Err(msg));
-                            report(Report::ListDone { lane });
-                        }
-                        Work::Download { id, .. } => report(Report::Downloaded {
-                            lane,
-                            id,
-                            result: Err(msg),
-                        }),
-                        Work::Expand { id, .. } => report(Report::Expanded {
-                            lane,
-                            id,
-                            result: Err(msg),
-                        }),
-                    }
+                    work.fail(lane, msg, report);
                     continue;
                 }
             }
         }
-        let session = &mut conn.as_mut().expect("connected above").session;
-
-        let lost = match work {
-            Work::List { path, reply } => {
-                let r = session.list(&path).await;
-                let lost = r.as_ref().is_err_and(ftp::Error::is_connection_problem);
-                let _ = reply.send(r.map_err(|e| e.to_string()));
-                report(Report::ListDone { lane });
-                lost
-            }
-            Work::Expand { id, remote } => {
-                let r = session.list(&remote).await;
-                let lost = r.as_ref().is_err_and(ftp::Error::is_connection_problem);
-                report(Report::Expanded {
-                    lane,
-                    id,
-                    result: r.map_err(|e| e.to_string()),
-                });
-                lost
-            }
-            Work::Download {
-                id,
-                remote,
-                local,
-                stop,
-            } => {
-                let started = Instant::now();
-                let mut first: Option<u64> = None;
-                let mut last = Instant::now() - PROGRESS_EVERY;
-                let r = session
-                    .download(&remote, &local, &stop, |done, total| {
-                        let base = *first.get_or_insert(done);
-                        if last.elapsed() >= PROGRESS_EVERY || done == total {
-                            last = Instant::now();
-                            let rate =
-                                (done - base) as f64 / started.elapsed().as_secs_f64().max(0.001);
-                            let _ = reports.send(Report::Progress {
-                                id,
-                                lane,
-                                done,
-                                total,
-                                rate,
-                            });
-                        }
-                    })
-                    .await;
-                let lost = r.as_ref().is_err_and(ftp::Error::is_connection_problem);
-                report(Report::Downloaded {
-                    lane,
-                    id,
-                    result: r.map_err(|e| e.to_string()),
-                });
-                lost
-            }
-        };
+        let session = conn.as_mut().expect("connected above").session();
+        let lost = run_work(lane, session, work, &reports).await;
         if lost {
             conn = None;
             report(Report::Status {
@@ -920,7 +1496,139 @@ async fn lane_task(
     }
 
     if let Some(c) = conn {
-        c.session.quit().await;
+        c.quit().await;
+    }
+}
+
+/// Does one piece of work; true if the connection was lost doing it.
+async fn run_work(
+    lane: usize,
+    session: &mut ftp::Session,
+    work: Work,
+    reports: &mpsc::UnboundedSender<Report>,
+) -> bool {
+    let report = |r: Report| {
+        let _ = reports.send(r);
+    };
+    let lost = |e: &ftp::Error| e.is_connection_problem();
+    match work {
+        Work::Connect => {
+            report(Report::BrowseDone { lane });
+            false
+        }
+        Work::List { path, reply } => {
+            let r = session.list(&path).await;
+            let gone = r.as_ref().is_err_and(lost);
+            let _ = reply.send(r.map_err(|e| e.to_string()));
+            report(Report::BrowseDone { lane });
+            gone
+        }
+        Work::Op { op, reply } => {
+            let r = match &op {
+                FsOp::Mkdir(path) => session.mkdir(path).await,
+                FsOp::Rename { from, to } => session.rename(from, to).await,
+                FsOp::Delete { path, is_dir: true } => session.delete_dir_all(path).await,
+                FsOp::Delete { path, .. } => session.delete_file(path).await,
+            };
+            let gone = r.as_ref().is_err_and(lost);
+            let _ = reply.send(r.map_err(|e| e.to_string()));
+            report(Report::BrowseDone { lane });
+            gone
+        }
+        Work::Expand { id, remote } => {
+            let r = session.list(&remote).await;
+            let gone = r.as_ref().is_err_and(lost);
+            report(Report::Expanded {
+                lane,
+                id,
+                result: r.map_err(|e| e.to_string()),
+            });
+            gone
+        }
+        Work::Mkdir { id, remote } => {
+            let r = session.mkdir_all(&remote).await;
+            let gone = r.as_ref().is_err_and(lost);
+            report(Report::Made {
+                lane,
+                id,
+                result: r.map_err(|e| e.to_string()),
+            });
+            gone
+        }
+        Work::Download {
+            id,
+            remote,
+            local,
+            stop,
+        } => {
+            let mut meter = Meter::new(id, lane, reports);
+            let r = session
+                .download(&remote, &local, &stop, |d, t| meter.update(d, t))
+                .await;
+            let gone = r.as_ref().is_err_and(lost);
+            report(Report::Transferred {
+                lane,
+                id,
+                result: r.map_err(|e| e.to_string()),
+            });
+            gone
+        }
+        Work::Upload {
+            id,
+            local,
+            remote,
+            stop,
+        } => {
+            let mut meter = Meter::new(id, lane, reports);
+            let r = session
+                .upload(&local, &remote, &stop, |d, t| meter.update(d, t))
+                .await;
+            let gone = r.as_ref().is_err_and(lost);
+            report(Report::Transferred {
+                lane,
+                id,
+                result: r.map_err(|e| e.to_string()),
+            });
+            gone
+        }
+    }
+}
+
+/// Turns transfer callbacks into progress reports a few times a second.
+struct Meter<'a> {
+    id: JobId,
+    lane: usize,
+    reports: &'a mpsc::UnboundedSender<Report>,
+    started: Instant,
+    first: Option<u64>,
+    last: Instant,
+}
+
+impl<'a> Meter<'a> {
+    fn new(id: JobId, lane: usize, reports: &'a mpsc::UnboundedSender<Report>) -> Self {
+        Self {
+            id,
+            lane,
+            reports,
+            started: Instant::now(),
+            first: None,
+            last: Instant::now() - PROGRESS_EVERY,
+        }
+    }
+
+    fn update(&mut self, done: u64, total: u64) {
+        let base = *self.first.get_or_insert(done);
+        if self.last.elapsed() >= PROGRESS_EVERY || done == total {
+            self.last = Instant::now();
+            let rate = (done - base) as f64 / self.started.elapsed().as_secs_f64().max(0.001);
+            let _ = self.reports.send(Report::Progress {
+                id: self.id,
+                lane: self.lane,
+                done,
+                total,
+                rate,
+            });
+        }
     }
 }
 
@@ -943,35 +1651,106 @@ mod tests {
     }
 
     #[test]
+    fn locations_join_and_name() {
+        let xbins = Loc::Remote(Remote::Xbins, "/XBOX/Apps".into());
+        assert_eq!(xbins.name(), "Apps");
+        assert_eq!(
+            xbins.join("a.zip"),
+            Loc::Remote(Remote::Xbins, "/XBOX/Apps/a.zip".into())
+        );
+        let local = Loc::Local(PathBuf::from("dl"));
+        assert_eq!(
+            local.join("x:y"),
+            Loc::Local(PathBuf::from("dl").join("x_y"))
+        );
+    }
+
+    fn job(src: Loc, dst: Loc, is_dir: bool) -> Job {
+        Job {
+            id: 7,
+            src,
+            dst,
+            is_dir,
+            size: 1,
+            state: JobState::Waiting,
+            attempts: 0,
+            staged: false,
+            expanded: false,
+        }
+    }
+
+    #[test]
+    fn steps_follow_the_route() {
+        let (events, _rx) = mpsc::unbounded_channel();
+        let (s, _reports) = Scheduler::new(
+            EngineConfig {
+                queue_file: None,
+                staging_dir: PathBuf::from("stage"),
+                ..EngineConfig::default()
+            },
+            events,
+        );
+        let xbins = Loc::Remote(Remote::Xbins, "/a.zip".into());
+        let xbox = Loc::Remote(Remote::Ftp("box".into()), "/E/a.zip".into());
+        let local = Loc::Local(PathBuf::from("a.zip"));
+
+        assert!(matches!(
+            s.step(&job(xbins.clone(), local.clone(), false)),
+            Step::Download {
+                at: Remote::Xbins,
+                ..
+            }
+        ));
+        assert!(matches!(
+            s.step(&job(local.clone(), xbox.clone(), false)),
+            Step::Upload {
+                at: Remote::Ftp(_),
+                ..
+            }
+        ));
+        // Server to server: fetch into staging, then send on.
+        let mut j = job(xbins, xbox, false);
+        match s.step(&j) {
+            Step::Download { at, local, .. } => {
+                assert_eq!(at, Remote::Xbins);
+                assert_eq!(local, PathBuf::from("stage").join("7-a.zip"));
+            }
+            _ => panic!("expected download"),
+        }
+        j.staged = true;
+        assert!(matches!(
+            s.step(&j),
+            Step::Upload {
+                at: Remote::Ftp(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            s.step(&job(local.clone(), local, false)),
+            Step::Impossible(_)
+        ));
+    }
+
+    #[test]
     fn queue_round_trips_and_resets_active_jobs() {
         let dir = std::env::temp_dir().join(format!("larnax-test-{}", fastrand::u64(..)));
         let path = dir.join("queue.json");
-        let jobs = vec![
-            Job {
-                id: 1,
-                remote: "/a.zip".into(),
-                local: "a.zip".into(),
-                is_dir: false,
-                size: 10,
-                state: JobState::Active {
-                    lane: 0,
-                    done: 5,
-                    total: 10,
-                    rate: 1.0,
-                },
-                attempts: 0,
-            },
-            Job {
-                id: 2,
-                remote: "/b.zip".into(),
-                local: "b.zip".into(),
-                is_dir: false,
-                size: 10,
-                state: JobState::Done(10),
-                attempts: 0,
-            },
-        ];
-        save_queue(&path, &jobs);
+        let mut a = job(
+            Loc::Remote(Remote::Xbins, "/a.zip".into()),
+            Loc::Local("a.zip".into()),
+            false,
+        );
+        a.state = JobState::Active {
+            lane: 0,
+            done: 5,
+            total: 10,
+            rate: 1.0,
+            upload: false,
+        };
+        let mut b = a.clone();
+        b.id = 8;
+        b.state = JobState::Done(10);
+        save_queue(&path, &[a, b]);
         let loaded = load_queue(&path);
         assert_eq!(loaded.len(), 1, "finished jobs are not saved");
         assert_eq!(loaded[0].state, JobState::Waiting);

@@ -10,13 +10,18 @@ use eframe::egui::{
     self, Align, Align2, Color32, Frame, Id, Key, Layout, Margin, Modifiers, Order, Panel, Pos2,
     Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, vec2,
 };
-use larnax_core::engine::{Engine, EngineConfig, Event, Job, JobId, JobState, LaneStatus};
+use larnax_core::engine::{
+    Engine, EngineConfig, Event, FsOp, FtpServer, Job, JobId, JobState, LaneStatus, Loc, Remote,
+    ServerId,
+};
 use larnax_core::ftp::{self, Entry};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
-use crate::pane::{self, Endpoint, Item, Pane, PaneAction, Row};
+use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, Row};
 use crate::rain::{self, Motion, MotionPolicy, Rain};
+use crate::servers;
 use crate::settings::{PaneSettings, Settings};
+use crate::sound::Sound;
 use crate::theme;
 
 const LOG_CAP: usize = 2000;
@@ -28,9 +33,24 @@ enum Msg {
     Engine(Event),
     Listed {
         pane: usize,
+        at: Remote,
         path: String,
         result: Result<Vec<Entry>, String>,
     },
+    /// File operations on an FTP server finished: each name with its result.
+    OpsDone {
+        pane: usize,
+        kind: OpKind,
+        results: Vec<(String, Result<(), String>)>,
+        select: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum OpKind {
+    Mkdir,
+    Rename,
+    Delete,
 }
 
 struct LogLine {
@@ -49,6 +69,44 @@ struct Overlay {
     failed: bool,
 }
 
+/// The add/edit form for an FTP server.
+struct ServerForm {
+    /// `None` for a new server.
+    id: Option<ServerId>,
+    name: String,
+    host: String,
+    port: String,
+    user: String,
+    password: String,
+    error: Option<String>,
+}
+
+impl ServerForm {
+    fn new() -> Self {
+        Self {
+            id: None,
+            name: String::new(),
+            host: String::new(),
+            port: "21".into(),
+            user: String::new(),
+            password: String::new(),
+            error: None,
+        }
+    }
+
+    fn edit(s: &FtpServer) -> Self {
+        Self {
+            id: Some(s.id.clone()),
+            name: s.name.clone(),
+            host: s.host.clone(),
+            port: s.port.to_string(),
+            user: s.user.clone(),
+            password: s.password.clone(),
+            error: None,
+        }
+    }
+}
+
 enum Dialog {
     MkDir {
         pane: usize,
@@ -64,6 +122,20 @@ enum Dialog {
         names: Vec<String>,
     },
     Setup,
+    /// The saved servers, or the form for one. `pane` shows the server once
+    /// it's saved (when the dialog was opened from that pane's menu).
+    Servers {
+        form: Option<ServerForm>,
+        pane: Option<usize>,
+    },
+}
+
+enum ServerAction {
+    Add,
+    Edit(ServerId),
+    Delete(ServerId),
+    Save,
+    Back,
 }
 
 #[derive(Clone, Copy)]
@@ -98,11 +170,12 @@ pub struct App {
     rx: mpsc::Receiver<Msg>,
     ctx: egui::Context,
     settings: Settings,
+    servers: Vec<FtpServer>,
     system_reduce: bool,
     panes: [Pane; 2],
     active: usize,
     jobs: BTreeMap<JobId, Job>,
-    lanes: Vec<LaneStatus>,
+    lanes: Vec<(Remote, LaneStatus)>,
     paused: bool,
     log: VecDeque<LogLine>,
     xbins_cache: HashMap<String, (Vec<Row>, Instant)>,
@@ -115,12 +188,15 @@ pub struct App {
     offline: bool,
     /// Tab was pressed this frame (taken out before egui's focus moves see it).
     tab: bool,
+    sound: Sound,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
+        rain::install_atlas(&cc.egui_ctx);
         let settings = Settings::load();
+        let servers = servers::load();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -143,6 +219,7 @@ impl App {
             }
             Engine::start(config)
         };
+        engine.set_servers(servers.clone());
         let forward = tx.clone();
         let ctx = cc.egui_ctx.clone();
         rt.spawn(async move {
@@ -154,8 +231,20 @@ impl App {
             }
         });
 
-        let make =
-            |p: &PaneSettings| Pane::new(p.endpoint, p.xbins_path.clone(), p.local_path.clone());
+        let make = |p: &PaneSettings| {
+            // A pane left on a server that has since been deleted shows
+            // the local folder instead.
+            let endpoint = match &p.endpoint {
+                Endpoint::Ftp(id) if !servers.iter().any(|s| &s.id == id) => Endpoint::Local,
+                e => e.clone(),
+            };
+            Pane::new(
+                endpoint,
+                p.xbins_path.clone(),
+                p.local_path.clone(),
+                p.ftp_paths.clone(),
+            )
+        };
         let panes = [make(&settings.panes[0]), make(&settings.panes[1])];
         let wants_xbins = panes.iter().any(|p| p.endpoint == Endpoint::Xbins);
         let overlay = wants_xbins.then(|| Overlay {
@@ -175,6 +264,7 @@ impl App {
             rx,
             ctx: cc.egui_ctx.clone(),
             settings,
+            servers,
             system_reduce: rain::system_reduce_motion(),
             panes,
             active: 0,
@@ -191,6 +281,7 @@ impl App {
             started: false,
             offline,
             tab: false,
+            sound: Sound::default(),
         }
     }
 
@@ -221,6 +312,7 @@ impl App {
             o.lines.push((text.into(), now, warn));
             if warn {
                 o.failed = true;
+                self.sound.stop();
             }
         }
     }
@@ -229,16 +321,49 @@ impl App {
         self.header_glitch_until = self.now() + pane::GLITCH_SECS;
     }
 
+    fn menu(&self) -> EndpointMenu {
+        EndpointMenu {
+            servers: self
+                .servers
+                .iter()
+                .map(|s| (s.id.clone(), s.name.clone()))
+                .collect(),
+        }
+    }
+
+    fn remote_name(&self, at: &Remote) -> String {
+        match at {
+            Remote::Xbins => "Xbins".into(),
+            Remote::Ftp(id) => self
+                .servers
+                .iter()
+                .find(|s| &s.id == id)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| "FTP".into()),
+        }
+    }
+
+    /// "Xbins:/XBOX/Apps/x.zip", "My Xbox:/E/Apps", or a local path.
+    fn loc_label(&self, loc: &Loc) -> String {
+        match loc {
+            Loc::Local(p) => p.display().to_string(),
+            Loc::Remote(at, path) => format!("{}:{path}", self.remote_name(at)),
+        }
+    }
+
     // ------------------------------------------------------------ listings
 
-    fn list_xbins(&mut self, pane: usize, path: String, force: bool) {
+    fn list_remote(&mut self, pane: usize, at: Remote, path: String, force: bool) {
         let now = self.now();
-        if !force && let Some((rows, at)) = self.xbins_cache.get(&path) {
-            let (rows, at) = (rows.clone(), *at);
+        if !force
+            && at == Remote::Xbins
+            && let Some((rows, listed)) = self.xbins_cache.get(&path)
+        {
+            let (rows, listed) = (rows.clone(), *listed);
             let p = &mut self.panes[pane];
-            p.xbins_path = path;
+            p.set_remote_path(path);
             p.set_rows(rows, now);
-            p.listed_at = Some(at);
+            p.listed_at = Some(listed);
             return;
         }
         self.panes[pane].loading = Some(path.clone());
@@ -246,8 +371,13 @@ impl App {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.rt.spawn(async move {
-            let result = engine.list(&path).await;
-            let _ = tx.send(Msg::Listed { pane, path, result });
+            let result = engine.list(at.clone(), &path).await;
+            let _ = tx.send(Msg::Listed {
+                pane,
+                at,
+                path,
+                result,
+            });
             ctx.request_repaint();
         });
     }
@@ -272,20 +402,25 @@ impl App {
         }
     }
 
-    /// Lists whatever the pane shows again, keeping the selection.
-    fn refresh(&mut self, pane: usize) {
-        let keep = self.selected_name(pane);
+    /// Lists whatever the pane shows again, selecting `select` (or keeping
+    /// the selection).
+    fn refresh_selecting(&mut self, pane: usize, select: Option<String>) {
+        let keep = select.or_else(|| self.selected_name(pane));
         self.panes[pane].pending_select = keep.clone();
-        match self.panes[pane].endpoint {
-            Endpoint::Xbins => {
-                let path = self.panes[pane].xbins_path.clone();
-                self.list_xbins(pane, path, true);
+        match self.panes[pane].endpoint.remote() {
+            Some(at) => {
+                let path = self.panes[pane].remote_path();
+                self.list_remote(pane, at, path, true);
             }
-            Endpoint::Local => {
+            None => {
                 let dir = self.panes[pane].local_path.clone();
                 self.load_local(pane, dir, keep);
             }
         }
+    }
+
+    fn refresh(&mut self, pane: usize) {
+        self.refresh_selecting(pane, None);
     }
 
     fn selected_name(&self, pane: usize) -> Option<String> {
@@ -296,17 +431,19 @@ impl App {
     }
 
     fn show_endpoint(&mut self, pane: usize, endpoint: Endpoint) {
-        self.panes[pane].endpoint = endpoint;
-        self.panes[pane].marked.clear();
-        self.panes[pane].filter.clear();
-        self.panes[pane].error = None;
-        self.panes[pane].loading = None;
-        match endpoint {
-            Endpoint::Xbins => {
-                let path = self.panes[pane].xbins_path.clone();
-                self.list_xbins(pane, path, false);
+        let p = &mut self.panes[pane];
+        p.endpoint = endpoint;
+        p.marked.clear();
+        p.filter.clear();
+        p.error = None;
+        p.loading = None;
+        p.rows.clear();
+        match self.panes[pane].endpoint.remote() {
+            Some(at) => {
+                let path = self.panes[pane].remote_path();
+                self.list_remote(pane, at, path, false);
             }
-            Endpoint::Local => {
+            None => {
                 let dir = self.panes[pane].local_path.clone();
                 self.load_local(pane, dir, None);
             }
@@ -315,22 +452,23 @@ impl App {
 
     fn open(&mut self, pane: usize, item: Item) {
         let p = &self.panes[pane];
-        match (p.endpoint, item) {
-            (Endpoint::Xbins, Item::Up) => {
-                let (parent, name) = pane::xbins_parent(&p.xbins_path);
+        let remote = p.endpoint.remote();
+        match (remote, item) {
+            (Some(at), Item::Up) => {
+                let (parent, name) = pane::remote_parent(&p.remote_path());
                 self.panes[pane].pending_select = name;
-                self.list_xbins(pane, parent, false);
+                self.list_remote(pane, at, parent, false);
             }
-            (Endpoint::Local, Item::Up) => {
+            (None, Item::Up) => {
                 if let Some(dir) = p.local_path.clone() {
                     let (parent, name) = pane::local_parent(&dir);
                     self.load_local(pane, parent, name);
                 }
             }
-            (endpoint, Item::Row(i)) => {
+            (remote, Item::Row(i)) => {
                 let row = p.rows[i].clone();
                 if !row.is_dir {
-                    let hint = if endpoint == Endpoint::Xbins {
+                    let hint = if remote.is_some() {
                         "F5 copies it to the other pane"
                     } else {
                         "files open from your file manager for now"
@@ -338,12 +476,12 @@ impl App {
                     self.log("UI", format!("{}: {hint}", row.name), false);
                     return;
                 }
-                match endpoint {
-                    Endpoint::Xbins => {
-                        let path = ftp::join(&p.xbins_path, &row.name);
-                        self.list_xbins(pane, path, false);
+                match remote {
+                    Some(at) => {
+                        let path = ftp::join(&p.remote_path(), &row.name);
+                        self.list_remote(pane, at, path, false);
                     }
-                    Endpoint::Local => {
+                    None => {
                         let dir = pane::local_child(p.local_path.as_deref(), &row.name);
                         self.load_local(pane, Some(dir), None);
                     }
@@ -358,40 +496,102 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Engine(e) => self.engine_event(e),
-                Msg::Listed { pane, path, result } => self.listed(pane, path, result),
+                Msg::Listed {
+                    pane,
+                    at,
+                    path,
+                    result,
+                } => self.listed(pane, at, path, result),
+                Msg::OpsDone {
+                    pane,
+                    kind,
+                    results,
+                    select,
+                } => self.ops_done(pane, kind, results, select),
             }
         }
     }
 
-    fn listed(&mut self, pane: usize, path: String, result: Result<Vec<Entry>, String>) {
+    fn listed(
+        &mut self,
+        pane: usize,
+        at: Remote,
+        path: String,
+        result: Result<Vec<Entry>, String>,
+    ) {
         let now = self.now();
-        let waiting = self.panes[pane].endpoint == Endpoint::Xbins
+        let waiting = self.panes[pane].endpoint.remote().as_ref() == Some(&at)
             && self.panes[pane].loading.as_deref() == Some(path.as_str());
         match result {
             Ok(entries) => {
                 let rows: Vec<Row> = entries.iter().filter_map(Row::from_entry).collect();
-                self.xbins_cache
-                    .insert(path.clone(), (rows.clone(), Instant::now()));
+                if at == Remote::Xbins {
+                    self.xbins_cache
+                        .insert(path.clone(), (rows.clone(), Instant::now()));
+                }
                 if waiting {
                     let p = &mut self.panes[pane];
-                    p.xbins_path = path;
+                    p.set_remote_path(path);
                     p.set_rows(rows, now);
                 }
-                if let Some(o) = &mut self.overlay
+                if at == Remote::Xbins
+                    && let Some(o) = &mut self.overlay
                     && o.reveal_start.is_none()
                 {
                     o.lines.push(("THE CHEST IS OPEN".into(), now, false));
                     o.reveal_start = Some(now + 0.4);
+                    if self.settings.sound {
+                        self.sound.reveal();
+                    }
                 }
             }
             Err(e) => {
-                self.log("FTP", format!("listing {path}: {e}"), true);
-                self.overlay_line(format!("LISTING FAILED: {e}"), true);
+                let name = self.remote_name(&at);
+                self.log("FTP", format!("{name}: listing {path}: {e}"), true);
+                if at == Remote::Xbins {
+                    self.overlay_line(format!("LISTING FAILED: {e}"), true);
+                }
                 self.glitch();
                 if waiting {
                     self.panes[pane].fail(e, now);
                 }
             }
+        }
+    }
+
+    fn ops_done(
+        &mut self,
+        pane: usize,
+        kind: OpKind,
+        results: Vec<(String, Result<(), String>)>,
+        select: Option<String>,
+    ) {
+        let now = self.now();
+        let effects = self.motion().effects;
+        let mut fell = false;
+        for (name, r) in results {
+            match r {
+                Ok(()) => {
+                    let verb = match kind {
+                        OpKind::Mkdir => "made",
+                        OpKind::Rename => "renamed",
+                        OpKind::Delete => "deleted",
+                    };
+                    self.log("FTP", format!("{verb} {name}"), false);
+                    if kind == OpKind::Delete && effects {
+                        self.panes[pane].start_fall(name, now);
+                        fell = true;
+                    }
+                }
+                Err(e) => {
+                    self.log("FTP", format!("{name}: {e}"), true);
+                    self.panes[pane].glitch(now);
+                }
+            }
+        }
+        // Deleted names fall away first; the listing refreshes after.
+        if !fell {
+            self.refresh_selecting(pane, select);
         }
     }
 
@@ -402,28 +602,38 @@ impl App {
                 self.jobs.remove(&id);
             }
             Event::Paused(p) => self.paused = p,
-            Event::Lane { lane, status } => {
+            Event::Lane { lane, at, status } => {
                 if self.lanes.len() <= lane {
-                    self.lanes.resize(lane + 1, LaneStatus::Off);
+                    self.lanes
+                        .resize(lane + 1, (Remote::Xbins, LaneStatus::Off));
                 }
+                let name = self.remote_name(&at);
+                let xbins = at == Remote::Xbins;
                 match &status {
-                    LaneStatus::Off => self.log("FTP", format!("lane {lane} closed"), false),
-                    LaneStatus::Connecting => self.log(
+                    LaneStatus::Off => self.log("FTP", format!("{name} lane {lane} closed"), false),
+                    LaneStatus::Connecting if xbins => self.log(
                         "IRC",
                         format!("lane {lane}: asking the bot for a login"),
                         false,
                     ),
+                    LaneStatus::Connecting => {
+                        self.log("FTP", format!("connecting to {name}"), false)
+                    }
                     LaneStatus::Online { user } => {
-                        self.log("FTP", format!("lane {lane} online as {user}"), false);
-                        self.overlay_line(format!("LOGGED IN AS {user}"), false);
+                        self.log("FTP", format!("{name} lane {lane} online as {user}"), false);
+                        if xbins {
+                            self.overlay_line(format!("LOGGED IN AS {user}"), false);
+                        }
                     }
                     LaneStatus::Error(err) => {
-                        self.log("FTP", format!("lane {lane}: {err}"), true);
-                        self.overlay_line(format!("CONNECT FAILED: {err}"), true);
+                        self.log("FTP", format!("{name} lane {lane}: {err}"), true);
+                        if xbins {
+                            self.overlay_line(format!("CONNECT FAILED: {err}"), true);
+                        }
                         self.glitch();
                     }
                 }
-                self.lanes[lane] = status;
+                self.lanes[lane] = (at, status);
             }
             Event::Irc { lane, event } => self.irc_event(lane, event),
         }
@@ -470,12 +680,16 @@ impl App {
             .map(|j| std::mem::discriminant(&j.state));
         let changed = before != Some(std::mem::discriminant(&job.state));
         if changed {
-            let name = job_name(&job);
+            let name = job.src.name();
             match &job.state {
                 JobState::Done(bytes) if !job.is_dir => {
                     self.log(
                         "FTP",
-                        format!("done {name} ({})", theme::size(*bytes)),
+                        format!(
+                            "done {name} ({}) → {}",
+                            theme::size(*bytes),
+                            self.loc_label(&job.dst)
+                        ),
                         false,
                     );
                 }
@@ -493,17 +707,49 @@ impl App {
                 ),
                 _ => {}
             }
-            if matches!(job.state, JobState::Done(_))
-                && let Some(parent) = job.local.parent()
-            {
+            // A pane showing the folder something just landed in refreshes.
+            if matches!(job.state, JobState::Done(_)) {
                 for i in 0..2 {
-                    if self.panes[i].local_dir().as_deref() == Some(parent) {
+                    if self.pane_shows_parent_of(i, &job.dst) {
                         self.refresh(i);
                     }
                 }
             }
         }
         self.jobs.insert(job.id, job);
+    }
+
+    /// "x.zip  Xbins → My Xbox:/E/Apps" for the queue.
+    fn route(&self, job: &Job) -> String {
+        let from = match job.src.remote() {
+            Some(at) => self.remote_name(at),
+            None => "local".into(),
+        };
+        let to = match &job.dst {
+            Loc::Local(p) => p
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+            Loc::Remote(at, p) => format!("{}:{}", self.remote_name(at), pane::remote_parent(p).0),
+        };
+        let slash = if job.is_dir { "/" } else { "" };
+        format!("{}{slash}  {from} → {to}", job.src.name())
+    }
+
+    fn pane_shows_parent_of(&self, pane: usize, loc: &Loc) -> bool {
+        let p = &self.panes[pane];
+        if p.loading.is_some() {
+            return false;
+        }
+        match loc {
+            Loc::Local(path) => {
+                path.parent().is_some() && p.local_dir().as_deref() == path.parent()
+            }
+            Loc::Remote(at, path) => {
+                p.endpoint.remote().as_ref() == Some(at)
+                    && pane::remote_parent(path).0 == p.remote_path()
+            }
+        }
     }
 
     // ------------------------------------------------------------ commands
@@ -563,7 +809,7 @@ impl App {
         let why = match p.endpoint {
             Endpoint::Xbins => Some("Xbins is read-only"),
             Endpoint::Local if p.local_dir().is_none() => Some("pick a folder first"),
-            Endpoint::Local => None,
+            Endpoint::Local | Endpoint::Ftp(_) => None,
         };
         if let Some(why) = why {
             self.log("UI", why, true);
@@ -573,6 +819,15 @@ impl App {
         true
     }
 
+    /// The folder a pane shows, as a place jobs can name.
+    fn pane_loc(&self, pane: usize) -> Option<Loc> {
+        let p = &self.panes[pane];
+        match p.endpoint.remote() {
+            Some(at) => Some(Loc::Remote(at, p.remote_path())),
+            None => p.local_dir().map(Loc::Local),
+        }
+    }
+
     fn copy(&mut self) {
         let (src, dst) = (self.active, 1 - self.active);
         let now = self.now();
@@ -580,13 +835,13 @@ impl App {
         if targets.is_empty() {
             return;
         }
-        let problem = match (self.panes[src].endpoint, self.panes[dst].endpoint) {
-            (_, Endpoint::Xbins) => Some("Xbins is read-only".to_string()),
+        let problem = match (&self.panes[src].endpoint, &self.panes[dst].endpoint) {
+            (_, Endpoint::Xbins) => Some("Xbins is read-only"),
             (Endpoint::Local, Endpoint::Local) => {
-                Some("copying between local folders isn't in Larnax yet".into())
+                Some("copying between local folders isn't in Larnax yet")
             }
-            (Endpoint::Xbins, Endpoint::Local) if self.panes[dst].local_dir().is_none() => {
-                Some("open a folder in the other pane first".into())
+            _ if self.pane_loc(src).is_none() || self.pane_loc(dst).is_none() => {
+                Some("open a folder in both panes first")
             }
             _ => None,
         };
@@ -595,26 +850,62 @@ impl App {
             self.panes[src].glitch(now);
             return;
         }
-        let dest = self.panes[dst].local_dir().expect("checked above");
-        let base = self.panes[src].xbins_path.clone();
+        let from = self.pane_loc(src).expect("checked above");
+        let to = self.pane_loc(dst).expect("checked above");
         for r in &targets {
-            self.engine
-                .enqueue(&ftp::join(&base, &r.name), r.is_dir, r.size, &dest);
+            let item = match &from {
+                Loc::Local(dir) => Loc::Local(dir.join(&r.name)),
+                Loc::Remote(at, path) => Loc::Remote(at.clone(), ftp::join(path, &r.name)),
+            };
+            self.engine.enqueue(item, r.is_dir, r.size, to.clone());
         }
         let n = targets.len();
+        let label = self.loc_label(&to);
         self.log(
             "UI",
-            format!(
-                "queued {n} item{} → {}",
-                if n == 1 { "" } else { "s" },
-                dest.display()
-            ),
+            format!("queued {n} item{} → {label}", if n == 1 { "" } else { "s" }),
             false,
         );
         self.panes[src].marked.clear();
     }
 
+    /// Runs file operations on an FTP server in the background, one after
+    /// another; the result comes back as [`Msg::OpsDone`].
+    fn ftp_ops(
+        &mut self,
+        pane: usize,
+        kind: OpKind,
+        ops: Vec<(String, FsOp)>,
+        select: Option<String>,
+    ) {
+        let Some(at) = self.panes[pane].endpoint.remote() else {
+            return;
+        };
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let mut results = Vec::new();
+            for (name, op) in ops {
+                results.push((name, engine.op(at.clone(), op).await));
+            }
+            let _ = tx.send(Msg::OpsDone {
+                pane,
+                kind,
+                results,
+                select,
+            });
+            ctx.request_repaint();
+        });
+    }
+
     fn mkdir(&mut self, pane: usize, name: &str) {
+        if self.panes[pane].endpoint.remote().is_some() {
+            let path = ftp::join(&self.panes[pane].remote_path(), name);
+            let ops = vec![(name.to_string(), FsOp::Mkdir(path))];
+            self.ftp_ops(pane, OpKind::Mkdir, ops, Some(name.into()));
+            return;
+        }
         let Some(dir) = self.panes[pane].local_dir() else {
             return;
         };
@@ -628,6 +919,16 @@ impl App {
     }
 
     fn rename(&mut self, pane: usize, from: &str, to: &str) {
+        if self.panes[pane].endpoint.remote().is_some() {
+            let base = self.panes[pane].remote_path();
+            let op = FsOp::Rename {
+                from: ftp::join(&base, from),
+                to: ftp::join(&base, to),
+            };
+            let ops = vec![(format!("{from} → {to}"), op)];
+            self.ftp_ops(pane, OpKind::Rename, ops, Some(to.into()));
+            return;
+        }
         let Some(dir) = self.panes[pane].local_dir() else {
             return;
         };
@@ -641,6 +942,26 @@ impl App {
     }
 
     fn delete(&mut self, pane: usize, names: &[String]) {
+        if self.panes[pane].endpoint.remote().is_some() {
+            let base = self.panes[pane].remote_path();
+            let ops = names
+                .iter()
+                .map(|n| {
+                    let is_dir = self.panes[pane]
+                        .rows
+                        .iter()
+                        .any(|r| &r.name == n && r.is_dir);
+                    let op = FsOp::Delete {
+                        path: ftp::join(&base, n),
+                        is_dir,
+                    };
+                    (n.clone(), op)
+                })
+                .collect();
+            self.panes[pane].marked.clear();
+            self.ftp_ops(pane, OpKind::Delete, ops, None);
+            return;
+        }
         let Some(dir) = self.panes[pane].local_dir() else {
             return;
         };
@@ -669,6 +990,71 @@ impl App {
         }
     }
 
+    // ------------------------------------------------------------ servers
+
+    /// Saves the form; returns an error to show if it isn't valid.
+    fn save_server(&mut self, form: &ServerForm, pane: Option<usize>) -> Result<(), String> {
+        let host = form.host.trim();
+        if host.is_empty() {
+            return Err("the address is missing".into());
+        }
+        let port: u16 = form
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "the port should be a number from 1 to 65535".to_string())?;
+        let name = if form.name.trim().is_empty() {
+            host.to_string()
+        } else {
+            form.name.trim().to_string()
+        };
+        let server = FtpServer {
+            id: form.id.clone().unwrap_or_else(servers::new_id),
+            name,
+            host: host.to_string(),
+            port,
+            user: form.user.trim().to_string(),
+            password: form.password.clone(),
+        };
+        if self.offline {
+            // Offline runs leave the keychain alone.
+        } else if let Err(e) = servers::store_password(&server.id, &server.password) {
+            // Still usable this session; it just won't be remembered.
+            self.log("UI", format!("password not saved: {e}"), true);
+        }
+        let id = server.id.clone();
+        match self.servers.iter_mut().find(|s| s.id == id) {
+            Some(s) => *s = server,
+            None => self.servers.push(server),
+        }
+        self.servers_changed();
+        if let Some(pane) = pane {
+            self.show_endpoint(pane, Endpoint::Ftp(id));
+        }
+        Ok(())
+    }
+
+    fn delete_server(&mut self, id: &str) {
+        self.servers.retain(|s| s.id != id);
+        if !self.offline {
+            servers::forget_password(id);
+        }
+        self.servers_changed();
+        for i in 0..2 {
+            if self.panes[i].endpoint == Endpoint::Ftp(id.to_string()) {
+                self.show_endpoint(i, Endpoint::Local);
+            }
+            self.panes[i].ftp_paths.remove(id);
+        }
+    }
+
+    fn servers_changed(&mut self) {
+        if !self.offline {
+            servers::save(&self.servers);
+        }
+        self.engine.set_servers(self.servers.clone());
+    }
+
     // ------------------------------------------------------------ input
 
     fn keys(&mut self) {
@@ -685,15 +1071,19 @@ impl App {
             });
             if skip {
                 self.overlay = None;
+                self.sound.stop();
             } else if retry {
                 if let Some(o) = &mut self.overlay {
                     o.failed = false;
                 }
                 self.overlay_line("RETRYING", false);
+                if self.settings.sound {
+                    self.sound.dial_in();
+                }
                 for i in 0..2 {
                     if self.panes[i].endpoint == Endpoint::Xbins {
                         let path = self.panes[i].xbins_path.clone();
-                        self.list_xbins(i, path, true);
+                        self.list_remote(i, Remote::Xbins, path, true);
                     }
                 }
             }
@@ -959,17 +1349,25 @@ impl App {
         if self
             .lanes
             .iter()
-            .any(|l| matches!(l, LaneStatus::Online { .. }))
+            .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Online { .. }))
         {
             ("●", "XBINS ONLINE", theme::GREEN)
-        } else if self.lanes.contains(&LaneStatus::Connecting) {
+        } else if self
+            .lanes
+            .iter()
+            .any(|(at, l)| *at == Remote::Xbins && *l == LaneStatus::Connecting)
+        {
             let dot = if (now * 2.0) as i64 % 2 == 0 {
                 "●"
             } else {
                 "○"
             };
             (dot, "CONNECTING", theme::BRIGHT)
-        } else if self.lanes.iter().any(|l| matches!(l, LaneStatus::Error(_))) {
+        } else if self
+            .lanes
+            .iter()
+            .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Error(_)))
+        {
             ("●", "XBINS ERROR", theme::AMBER)
         } else {
             ("○", "XBINS OFF", theme::DIM)
@@ -981,13 +1379,14 @@ impl App {
         let gap = 12.0;
         let w = ((area.width() - gap) / 2.0).max(100.0);
         let mut actions: [Vec<PaneAction>; 2] = [Vec::new(), Vec::new()];
+        let menu = self.menu();
         for i in 0..2 {
             let rect = Rect::from_min_size(
                 Pos2::new(area.left() + i as f32 * (w + gap), area.top()),
                 vec2(w, area.height()),
             );
             let active = self.active == i;
-            self.panes[i].show(ui, i, rect, active, motion, now, dt, &mut actions[i]);
+            self.panes[i].show(ui, i, rect, active, &menu, motion, now, dt, &mut actions[i]);
         }
         for (i, list) in actions.into_iter().enumerate() {
             for a in list {
@@ -998,6 +1397,14 @@ impl App {
                         self.open(i, item);
                     }
                     PaneAction::SetEndpoint(e) => self.show_endpoint(i, e),
+                    PaneAction::AddServer => self.open_dialog(Dialog::Servers {
+                        form: Some(ServerForm::new()),
+                        pane: Some(i),
+                    }),
+                    PaneAction::ManageServers => self.open_dialog(Dialog::Servers {
+                        form: None,
+                        pane: None,
+                    }),
                     PaneAction::PickFolder => {
                         let start = self.panes[i].local_dir();
                         let mut dialog = rfd::FileDialog::new();
@@ -1087,7 +1494,7 @@ impl App {
                 .show_rows(ui, QUEUE_ROW_H, jobs.len(), |ui, range| {
                     for id in &jobs[range] {
                         if let Some(job) = self.jobs.get(id)
-                            && queue_row(ui, job)
+                            && queue_row(ui, job, &self.route(job))
                         {
                             cancel = Some(*id);
                         }
@@ -1246,6 +1653,7 @@ impl App {
             });
         if skip {
             self.overlay = None;
+            self.sound.stop();
         }
     }
 
@@ -1256,6 +1664,7 @@ impl App {
         let focus = std::mem::take(&mut self.dialog_focus);
         let mut done = false;
         let mut apply = false;
+        let mut server_action = None;
         let frame = Frame::NONE
             .fill(theme::PANEL)
             .stroke(Stroke::new(1.0, theme::GREEN))
@@ -1348,16 +1757,152 @@ impl App {
                             .font(theme::font(12.0)),
                         );
                         ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.checkbox(
+                                &mut self.settings.sound,
+                                "Dial-in sound on the connect screen",
+                            );
+                            if ui.small_button("TEST").clicked() {
+                                self.sound.dial_in();
+                            }
+                        });
                         ui.checkbox(&mut self.settings.raw_irc, "Show raw IRC lines in the log");
                         ui.add_space(8.0);
                         if ui.button("CLOSE").clicked() {
                             done = true;
                         }
                     }
+                    Dialog::Servers {
+                        form: Some(form), ..
+                    } => {
+                        title(
+                            ui,
+                            if form.id.is_some() {
+                                "EDIT FTP SERVER"
+                            } else {
+                                "ADD FTP SERVER"
+                            },
+                        );
+                        egui::Grid::new("server-form")
+                            .num_columns(2)
+                            .spacing([12.0, 8.0])
+                            .show(ui, |ui| {
+                                let field =
+                                    |ui: &mut egui::Ui,
+                                     label: &str,
+                                     text: &mut String,
+                                     hint: &str,
+                                     secret: bool| {
+                                        ui.label(RichText::new(label).color(theme::DIM));
+                                        let r = ui.add(
+                                            egui::TextEdit::singleline(text)
+                                                .hint_text(RichText::new(hint).color(theme::LINE))
+                                                .password(secret)
+                                                .desired_width(280.0),
+                                        );
+                                        ui.end_row();
+                                        r
+                                    };
+                                let r = field(ui, "NAME", &mut form.name, "My Xbox", false);
+                                if focus {
+                                    r.request_focus();
+                                }
+                                field(ui, "ADDRESS", &mut form.host, "192.168.1.40", false);
+                                field(ui, "PORT", &mut form.port, "21", false);
+                                field(ui, "USER", &mut form.user, "anonymous", false);
+                                field(ui, "PASSWORD", &mut form.password, "", true);
+                            });
+                        ui.label(
+                            RichText::new(
+                                "A softmodded Xbox usually takes user xbox, password xbox. \
+                                 The password is kept in your system keychain.",
+                            )
+                            .color(theme::DIM)
+                            .font(theme::font(12.0)),
+                        );
+                        if let Some(e) = &form.error {
+                            ui.label(RichText::new(format!("⚠ {e}")).color(theme::AMBER));
+                        }
+                        let (ok, cancel) = buttons(ui, "SAVE");
+                        if ok || ui.input(|i| i.key_pressed(Key::Enter)) {
+                            server_action = Some(ServerAction::Save);
+                        }
+                        if cancel {
+                            server_action = Some(ServerAction::Back);
+                        }
+                    }
+                    Dialog::Servers { form: None, .. } => {
+                        title(ui, "FTP SERVERS");
+                        if self.servers.is_empty() {
+                            ui.label(RichText::new("No servers saved yet.").color(theme::DIM));
+                        }
+                        for srv in &self.servers {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(srv.name.to_uppercase()).color(theme::BRIGHT),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{}:{}", srv.host, srv.port))
+                                        .color(theme::DIM),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("DELETE").clicked() {
+                                        server_action = Some(ServerAction::Delete(srv.id.clone()));
+                                    }
+                                    if ui.small_button("EDIT").clicked() {
+                                        server_action = Some(ServerAction::Edit(srv.id.clone()));
+                                    }
+                                });
+                            });
+                        }
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("+ ADD").clicked() {
+                                server_action = Some(ServerAction::Add);
+                            }
+                            if ui.button("CLOSE").clicked() {
+                                done = true;
+                            }
+                        });
+                    }
                 }
             });
         if resp.should_close() {
             done = true;
+        }
+        if let Dialog::Servers { form, pane } = &mut dialog
+            && let Some(action) = server_action
+        {
+            match action {
+                ServerAction::Add => *form = Some(ServerForm::new()),
+                ServerAction::Edit(id) => {
+                    *form = self
+                        .servers
+                        .iter()
+                        .find(|s| s.id == id)
+                        .map(ServerForm::edit);
+                }
+                ServerAction::Delete(id) => self.delete_server(&id),
+                // Opened from a pane's "+ ADD" the dialog closes; from the
+                // list, it goes back to the list.
+                ServerAction::Back => {
+                    if pane.is_some() {
+                        done = true;
+                    } else {
+                        *form = None;
+                    }
+                }
+                ServerAction::Save => {
+                    if let Some(f) = form.as_mut() {
+                        match self.save_server(f, *pane) {
+                            Ok(()) if pane.is_some() => done = true,
+                            Ok(()) => *form = None,
+                            Err(e) => f.error = Some(e),
+                        }
+                    }
+                }
+            }
+            self.dialog_focus = true;
         }
         if apply {
             done = self.apply_dialog(&dialog) || done;
@@ -1389,7 +1934,7 @@ impl App {
                 }
             }
             Dialog::Delete { pane, names } => self.delete(*pane, names),
-            Dialog::Setup => {}
+            Dialog::Setup | Dialog::Servers { .. } => {}
         }
         true
     }
@@ -1401,7 +1946,8 @@ impl App {
         for i in 0..2 {
             let p = &self.panes[i];
             self.settings.panes[i] = PaneSettings {
-                endpoint: p.endpoint,
+                endpoint: p.endpoint.clone(),
+                ftp_paths: p.ftp_paths.clone(),
                 xbins_path: p.xbins_path.clone(),
                 local_path: p.local_path.clone(),
             };
@@ -1415,8 +1961,11 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         if !self.started {
             self.started = true;
+            if self.overlay.is_some() && self.settings.sound {
+                self.sound.dial_in();
+            }
             for i in 0..2 {
-                let e = self.panes[i].endpoint;
+                let e = self.panes[i].endpoint.clone();
                 self.show_endpoint(i, e);
             }
         }
@@ -1474,7 +2023,8 @@ impl eframe::App for App {
     }
 
     /// Tab switches panes, Norton style, so egui never sees it (it would
-    /// move keyboard focus between widgets instead).
+    /// move keyboard focus between widgets instead). In a dialog, Tab moves
+    /// between its fields as usual.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         raw.events.retain(|e| match e {
             egui::Event::Key {
@@ -1482,8 +2032,8 @@ impl eframe::App for App {
                 pressed,
                 modifiers,
                 ..
-            } if modifiers.is_none() => {
-                if *pressed && self.dialog.is_none() && self.overlay.is_none() {
+            } if modifiers.is_none() && self.dialog.is_none() => {
+                if *pressed && self.overlay.is_none() {
                     self.tab = true;
                 }
                 false
@@ -1506,15 +2056,6 @@ impl eframe::App for App {
 }
 
 // ---------------------------------------------------------------- helpers
-
-fn job_name(job: &Job) -> String {
-    job.remote
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or(&job.remote)
-        .to_string()
-}
 
 #[derive(Default)]
 struct QueueCounts {
@@ -1549,7 +2090,7 @@ impl QueueCounts {
 }
 
 /// Draws one queue line; true if its cancel button was clicked.
-fn queue_row(ui: &mut egui::Ui, job: &Job) -> bool {
+fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), QUEUE_ROW_H), Sense::hover());
     let painter = ui.painter();
     let font = theme::font(13.0);
@@ -1564,7 +2105,11 @@ fn queue_row(ui: &mut egui::Ui, job: &Job) -> bool {
     let (pct, info) = match &job.state {
         JobState::Active { .. } if job.is_dir => (0.0, "listing folder".to_string()),
         JobState::Active {
-            done, total, rate, ..
+            done,
+            total,
+            rate,
+            upload,
+            ..
         } => {
             let pct = if *total > 0 {
                 *done as f32 / *total as f32
@@ -1579,7 +2124,8 @@ fn queue_row(ui: &mut egui::Ui, job: &Job) -> bool {
             } else {
                 String::new()
             };
-            (pct, format!("{}{eta}", theme::rate(*rate)))
+            let arrow = if *upload { "↑" } else { "↓" };
+            (pct, format!("{arrow} {}{eta}", theme::rate(*rate)))
         }
         JobState::Waiting => (0.0, "queued".into()),
         JobState::Retrying {
@@ -1628,10 +2174,7 @@ fn queue_row(ui: &mut egui::Ui, job: &Job) -> bool {
         theme::bold(13.0),
         fg,
     );
-    let mut name = job.remote.trim_start_matches('/').to_string();
-    if job.is_dir {
-        name.push('/');
-    }
+    let name = route.to_string();
     painter.with_clip_rect(name_r).text(
         Pos2::new(name_r.left(), cy),
         Align2::LEFT_CENTER,

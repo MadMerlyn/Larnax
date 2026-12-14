@@ -1,7 +1,7 @@
-//! One file pane: what it shows (Xbins or a local folder), its listing,
-//! selection and filter, and how it draws.
+//! One file pane: what it shows (Xbins, an FTP server or a local folder),
+//! its listing, selection and filter, and how it draws.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
@@ -9,6 +9,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, Id, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind,
     TextEdit, UiBuilder, vec2,
 };
+use larnax_core::engine::{Remote, ServerId};
 use larnax_core::ftp::{Entry, EntryKind};
 use serde::{Deserialize, Serialize};
 
@@ -20,17 +21,20 @@ const DECODE_SECS: f64 = 0.35;
 const FALL_SECS: f64 = 0.7;
 pub const GLITCH_SECS: f64 = 0.45;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Endpoint {
     Xbins,
     Local,
+    Ftp(ServerId),
 }
 
 impl Endpoint {
-    pub fn label(self) -> &'static str {
+    /// The remote this endpoint is, if it isn't this computer.
+    pub fn remote(&self) -> Option<Remote> {
         match self {
-            Endpoint::Xbins => "XBINS",
-            Endpoint::Local => "LOCAL",
+            Endpoint::Xbins => Some(Remote::Xbins),
+            Endpoint::Ftp(id) => Some(Remote::Ftp(id.clone())),
+            Endpoint::Local => None,
         }
     }
 }
@@ -66,6 +70,8 @@ pub enum PaneAction {
     Open(Item),
     SetEndpoint(Endpoint),
     PickFolder,
+    AddServer,
+    ManageServers,
 }
 
 pub struct Pane {
@@ -73,11 +79,13 @@ pub struct Pane {
     pub xbins_path: String,
     /// `None` is the list of drives (Windows) or `/` elsewhere.
     pub local_path: Option<PathBuf>,
+    /// The folder last shown on each FTP server.
+    pub ftp_paths: HashMap<ServerId, String>,
     pub rows: Vec<Row>,
     pub selected: usize,
     pub marked: HashSet<String>,
     pub filter: String,
-    /// The Xbins folder being listed, while we wait.
+    /// The remote folder being listed, while we wait.
     pub loading: Option<String>,
     pub error: Option<String>,
     pub listed_at: Option<Instant>,
@@ -95,11 +103,17 @@ pub struct Pane {
 }
 
 impl Pane {
-    pub fn new(endpoint: Endpoint, xbins_path: String, local_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        endpoint: Endpoint,
+        xbins_path: String,
+        local_path: Option<PathBuf>,
+        ftp_paths: HashMap<ServerId, String>,
+    ) -> Self {
         Self {
             endpoint,
             xbins_path,
             local_path,
+            ftp_paths,
             rows: Vec::new(),
             selected: 0,
             marked: HashSet::new(),
@@ -120,15 +134,38 @@ impl Pane {
     }
 
     pub fn at_root(&self) -> bool {
-        match self.endpoint {
-            Endpoint::Xbins => self.xbins_path == "/",
+        match &self.endpoint {
             Endpoint::Local => self.local_path.is_none(),
+            _ => self.remote_path() == "/",
+        }
+    }
+
+    /// The folder shown on Xbins or the FTP server ("/" for a local pane).
+    pub fn remote_path(&self) -> String {
+        match &self.endpoint {
+            Endpoint::Xbins => self.xbins_path.clone(),
+            Endpoint::Ftp(id) => self
+                .ftp_paths
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "/".into()),
+            Endpoint::Local => "/".into(),
+        }
+    }
+
+    pub fn set_remote_path(&mut self, path: String) {
+        match &self.endpoint {
+            Endpoint::Xbins => self.xbins_path = path,
+            Endpoint::Ftp(id) => {
+                self.ftp_paths.insert(id.clone(), path);
+            }
+            Endpoint::Local => {}
         }
     }
 
     pub fn path_label(&self) -> String {
-        match self.endpoint {
-            Endpoint::Xbins => self.xbins_path.clone(),
+        match &self.endpoint {
+            Endpoint::Xbins | Endpoint::Ftp(_) => self.remote_path(),
             Endpoint::Local => match &self.local_path {
                 Some(p) => p.display().to_string(),
                 None if cfg!(windows) => "THIS PC".into(),
@@ -140,7 +177,7 @@ impl Pane {
     /// The local folder shown, if this pane shows one.
     pub fn local_dir(&self) -> Option<PathBuf> {
         match self.endpoint {
-            Endpoint::Xbins => None,
+            Endpoint::Xbins | Endpoint::Ftp(_) => None,
             Endpoint::Local => match &self.local_path {
                 Some(p) => Some(p.clone()),
                 None if cfg!(windows) => None,
@@ -271,6 +308,7 @@ impl Pane {
         id: usize,
         rect: Rect,
         active: bool,
+        menu: &EndpointMenu,
         motion: &MotionPolicy,
         now: f64,
         dt: f32,
@@ -309,13 +347,31 @@ impl Pane {
                 .max_rect(bar.shrink2(vec2(10.0, 7.0)))
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                let label = format!("[ {} ▾ ]", self.endpoint.label());
+                let label = format!("[ {} ▾ ]", menu.label(&self.endpoint));
                 ui.menu_button(egui::RichText::new(label).color(theme::BRIGHT), |ui| {
-                    for e in [Endpoint::Xbins, Endpoint::Local] {
-                        if ui.button(e.label()).clicked() {
+                    let mut choices = vec![
+                        (Endpoint::Xbins, "XBINS".to_string()),
+                        (Endpoint::Local, "LOCAL".to_string()),
+                    ];
+                    choices.extend(
+                        menu.servers
+                            .iter()
+                            .map(|(id, name)| (Endpoint::Ftp(id.clone()), name.to_uppercase())),
+                    );
+                    for (e, name) in choices {
+                        if ui.button(name).clicked() {
                             actions.push(PaneAction::SetEndpoint(e));
                             ui.close();
                         }
+                    }
+                    ui.separator();
+                    if ui.button("+ ADD FTP SERVER").clicked() {
+                        actions.push(PaneAction::AddServer);
+                        ui.close();
+                    }
+                    if !menu.servers.is_empty() && ui.button("MANAGE SERVERS").clicked() {
+                        actions.push(PaneAction::ManageServers);
+                        ui.close();
                     }
                 });
                 if self.endpoint == Endpoint::Local
@@ -470,6 +526,7 @@ impl Pane {
             s += &format!(" · {} shown", self.visible().len());
         }
         match self.endpoint {
+            Endpoint::Ftp(_) => {}
             Endpoint::Xbins => {
                 s += " · read-only";
                 if let Some(t) = self.listed_at {
@@ -682,8 +739,8 @@ pub fn sort_rows(rows: &mut [Row]) {
     });
 }
 
-/// The parent of an Xbins path; `/` stays `/`.
-pub fn xbins_parent(path: &str) -> (String, Option<String>) {
+/// The parent of a remote path; `/` stays `/`.
+pub fn remote_parent(path: &str) -> (String, Option<String>) {
     let trimmed = path.trim_end_matches('/');
     match trimmed.rsplit_once('/') {
         Some((parent, name)) if !name.is_empty() => (
@@ -755,18 +812,38 @@ pub fn local_parent(dir: &Path) -> (Option<PathBuf>, Option<String>) {
     (dir.parent().map(Path::to_path_buf), name)
 }
 
+/// What the endpoint menu offers: the saved FTP servers, by id and name.
+pub struct EndpointMenu {
+    pub servers: Vec<(ServerId, String)>,
+}
+
+impl EndpointMenu {
+    pub fn label(&self, e: &Endpoint) -> String {
+        match e {
+            Endpoint::Xbins => "XBINS".into(),
+            Endpoint::Local => "LOCAL".into(),
+            Endpoint::Ftp(id) => self
+                .servers
+                .iter()
+                .find(|(i, _)| i == id)
+                .map(|(_, n)| n.to_uppercase())
+                .unwrap_or_else(|| "FTP?".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn xbins_parents() {
+    fn remote_parents() {
         assert_eq!(
-            xbins_parent("/XBOX/Emulators"),
+            remote_parent("/XBOX/Emulators"),
             ("/XBOX".into(), Some("Emulators".into()))
         );
-        assert_eq!(xbins_parent("/XBOX/"), ("/".into(), Some("XBOX".into())));
-        assert_eq!(xbins_parent("/"), ("/".into(), None));
+        assert_eq!(remote_parent("/XBOX/"), ("/".into(), Some("XBOX".into())));
+        assert_eq!(remote_parent("/"), ("/".into(), None));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Settings kept between runs, in `settings.json` next to the queue.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -13,12 +14,16 @@ pub struct PaneSettings {
     pub endpoint: Endpoint,
     pub xbins_path: String,
     pub local_path: Option<PathBuf>,
+    /// The folder last shown on each FTP server, by server id.
+    pub ftp_paths: HashMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub motion: Motion,
+    /// The dial-in sound on the connect screen.
+    pub sound: bool,
     /// Xbins connections, 1 to 3. Each one is a separate login from the bot.
     pub lanes: usize,
     /// Show every IRC line in the log.
@@ -35,6 +40,7 @@ impl Default for PaneSettings {
             xbins_path: "/".into(),
             local_path: directories::UserDirs::new()
                 .and_then(|d| d.download_dir().map(|p| p.to_path_buf())),
+            ftp_paths: HashMap::new(),
         }
     }
 }
@@ -43,6 +49,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             motion: Motion::Full,
+            sound: true,
             lanes: 1,
             raw_irc: false,
             show_log: false,

@@ -31,7 +31,16 @@ This builds the app (`larnax-gui`) and a command-line test bench (`larnax-cli`).
 Run the app with `cargo run -p larnax-gui --release`.
 
 Set `LARNAX_OFFLINE=1` to work on the interface without connecting: no requests go to the
-Xbins bot, the queue stays in memory and settings are not saved.
+Xbins bot, the queue stays in memory, and settings, servers and passwords are not saved.
+
+FTP servers are added from a pane's `[ … ▾ ]` menu. Their passwords are kept in the system
+keychain (Windows Credential Manager, macOS Keychain or the Secret Service on Linux), never in
+Larnax's own files. A copy from Xbins straight to an Xbox goes through a staging file on this
+computer, which is removed once the upload finishes.
+
+`cargo test` skips the tests that need an FTP server. To run them, point
+`LARNAX_TEST_FTP=host:port` at a server that accepts user `xbox`, password `xbox` and allows
+writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 
 ### Keys
 
@@ -40,8 +49,8 @@ Xbins bot, the queue stays in memory and settings are not saved.
 | TAB | Switch pane |
 | Enter / Backspace | Open folder / go up |
 | Space or Insert | Mark |
-| F5 | Copy to the other pane (Xbins → local folder) |
-| F2 / F7 / F8 | Rename / make folder / delete (local folders) |
+| F5 | Copy to the other pane (Xbins, FTP servers and local folders, any direction except into Xbins) |
+| F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
 | F9 | Setup (motion, Xbins connections) |
 | F10 | Quit |
@@ -52,8 +61,10 @@ Larnax is a ground-up rewrite inspired by [Pandora](https://github.com/Team-Resu
 and [Pandora V2](https://github.com/Team-Resurgent/Pandora-V2) by Team Resurgent (EqUiNoX et al.).
 The Xbins IRC handshake and the feature set are based on their work. No code was copied.
 
-The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), under the
-SIL Open Font License 1.1 (`crates/larnax-gui/assets/fonts/OFL.txt`).
+The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), and the code
+rain a subset of [M PLUS 1 Code](https://github.com/coz-m/MPLUS_FONTS), both under the
+SIL Open Font License 1.1 (see `crates/larnax-gui/assets/fonts/`). The connect screen's sounds
+are synthesised in code.
 
 ## License
 

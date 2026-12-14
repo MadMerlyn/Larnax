@@ -1,12 +1,26 @@
 //! Code rain, text that decodes into place, and the motion setting.
 
-use eframe::egui::{Align2, Color32, Painter, Pos2, Rect};
+use std::sync::Arc;
+
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, Id, Mesh, Painter, Pos2, Rect, Shape, TextureHandle,
+    TextureOptions, vec2,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::theme;
 
-/// Characters the rain and the decode effect draw from. JetBrains Mono has
-/// all of them.
+/// What the rain is made of: katakana (drawn mirrored), digits and a few
+/// symbols, from M PLUS 1 Code (subset to just these).
+const RAIN_CHARS: &str = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン0123456789:.=*+-<>|Z";
+const KATAKANA: usize = 46;
+/// Atlas slot size and the glyph size inside it, in pixels.
+const SLOT: usize = 64;
+const GLYPH_PX: f32 = 40.0;
+
+/// Characters the decode effect flickers through. JetBrains Mono has all of
+/// them, so decoding text keeps its width.
 const GLYPHS: &[char] = &[
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'C', 'E', 'F', 'K', 'M', 'R', 'X', 'Z',
     ':', '=', '*', '+', '<', '>', '|', '¦', 'Σ', 'Δ', 'Ξ', 'Ψ', 'Ω', 'λ', 'Ж', 'Я', 'Ю', 'Б', 'Д',
@@ -84,11 +98,116 @@ impl MotionPolicy {
     }
 }
 
+/// The rain glyphs drawn once into a texture, with a blurred copy for glow.
+pub struct Atlas {
+    tex: TextureHandle,
+    glow: TextureHandle,
+    cols: usize,
+    rows: usize,
+}
+
+impl Atlas {
+    fn count() -> usize {
+        RAIN_CHARS.chars().count()
+    }
+
+    fn uv(&self, i: usize) -> Rect {
+        let (cx, cy) = (i % self.cols, i / self.cols);
+        let (w, h) = (self.cols as f32, self.rows as f32);
+        let r = Rect::from_min_size(
+            Pos2::new(cx as f32 / w, cy as f32 / h),
+            vec2(1.0 / w, 1.0 / h),
+        );
+        if i < KATAKANA {
+            // Mirrored, as code rain traditionally is.
+            Rect::from_min_max(Pos2::new(r.max.x, r.min.y), Pos2::new(r.min.x, r.max.y))
+        } else {
+            r
+        }
+    }
+}
+
+fn atlas_id() -> Id {
+    Id::unique("rain-atlas")
+}
+
+/// Renders the rain glyphs into textures. Call once at start-up.
+pub fn install_atlas(ctx: &egui::Context) {
+    let font = FontRef::try_from_slice(include_bytes!("../assets/fonts/MPLUS1Code-Rain.ttf"))
+        .expect("bundled rain font");
+    let scaled = font.as_scaled(PxScale::from(GLYPH_PX));
+    let n = Atlas::count();
+    let cols = 10;
+    let rows = n.div_ceil(cols);
+    let (w, h) = (cols * SLOT, rows * SLOT);
+    let mut alpha = vec![0f32; w * h];
+    for (i, ch) in RAIN_CHARS.chars().enumerate() {
+        let Some(outline) = font.outline_glyph(scaled.scaled_glyph(ch)) else {
+            continue;
+        };
+        let b = outline.px_bounds();
+        let ox = (i % cols) * SLOT + ((SLOT as f32 - b.width()) / 2.0).max(0.0) as usize;
+        let oy = (i / cols) * SLOT + ((SLOT as f32 - b.height()) / 2.0).max(0.0) as usize;
+        outline.draw(|x, y, c| {
+            let (px, py) = (ox + x as usize, oy + y as usize);
+            if px < w && py < h {
+                let a = &mut alpha[py * w + px];
+                *a = a.max(c);
+            }
+        });
+    }
+    let glow = blur(&alpha, w, h, 4, 3);
+    let to_image = |a: &[f32], gain: f32| {
+        let pixels = a
+            .iter()
+            .map(|v| Color32::from_white_alpha(((v * gain).min(1.0) * 255.0) as u8))
+            .collect();
+        ColorImage::new([w, h], pixels)
+    };
+    let atlas = Atlas {
+        tex: ctx.load_texture("rain-glyphs", to_image(&alpha, 1.0), TextureOptions::LINEAR),
+        glow: ctx.load_texture("rain-glow", to_image(&glow, 2.2), TextureOptions::LINEAR),
+        cols,
+        rows,
+    };
+    ctx.data_mut(|d| d.insert_temp(atlas_id(), Arc::new(atlas)));
+}
+
+/// A box blur, `passes` times over (close to a Gaussian).
+fn blur(src: &[f32], w: usize, h: usize, radius: usize, passes: usize) -> Vec<f32> {
+    let mut a = src.to_vec();
+    let mut tmp = vec![0f32; a.len()];
+    let norm = 1.0 / (2 * radius + 1) as f32;
+    for _ in 0..passes {
+        for y in 0..h {
+            for x in 0..w {
+                let lo = x.saturating_sub(radius);
+                let hi = (x + radius).min(w - 1);
+                let sum: f32 = a[y * w + lo..=y * w + hi].iter().sum();
+                tmp[y * w + x] = sum * norm;
+            }
+        }
+        for x in 0..w {
+            for y in 0..h {
+                let lo = y.saturating_sub(radius);
+                let hi = (y + radius).min(h - 1);
+                let sum: f32 = (lo..=hi).map(|yy| tmp[yy * w + x]).sum();
+                a[y * w + x] = sum * norm;
+            }
+        }
+    }
+    a
+}
+
 struct Column {
     head: f32,
     speed: f32,
     len: usize,
-    glyphs: Vec<char>,
+    glyphs: Vec<u8>,
+}
+
+fn rain_glyph() -> u8 {
+    fastrand::usize(..Atlas::count()) as u8
 }
 
 /// One patch of falling characters. Each place that shows rain owns one.
@@ -113,7 +232,7 @@ impl Rain {
         if rows != self.rows {
             self.rows = rows;
             for c in &mut self.cols {
-                c.glyphs.resize_with(rows + 1, glyph);
+                c.glyphs.resize_with(rows + 1, rain_glyph);
             }
         }
         while self.cols.len() < n_cols {
@@ -121,7 +240,7 @@ impl Rain {
                 head: 0.0,
                 speed: 1.0,
                 len: 8,
-                glyphs: (0..=rows).map(|_| glyph()).collect(),
+                glyphs: (0..=rows).map(|_| rain_glyph()).collect(),
             };
             Self::reset(&mut c, rows, true);
             self.cols.push(c);
@@ -150,7 +269,7 @@ impl Rain {
             }
             if fastrand::f32() < 0.25 {
                 let i = fastrand::usize(..c.glyphs.len());
-                c.glyphs[i] = glyph();
+                c.glyphs[i] = rain_glyph();
             }
         }
     }
@@ -158,31 +277,41 @@ impl Rain {
     /// Paints the rain into `rect`, faded by `alpha`.
     pub fn paint(&mut self, painter: &Painter, rect: Rect, alpha: f32) {
         self.fit(rect);
+        let Some(atlas) = painter.ctx().data(|d| d.get_temp::<Arc<Atlas>>(atlas_id())) else {
+            return;
+        };
         let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
-        let font = theme::font(self.cell * 0.92);
+        // The quad covers the whole atlas slot; the glyph fills ~85% of a cell.
+        let quad = self.cell * 0.85 * SLOT as f32 / GLYPH_PX;
+        let mut glyphs = Mesh::with_texture(atlas.tex.id());
+        let mut glow = Mesh::with_texture(atlas.glow.id());
         for (i, c) in self.cols.iter().enumerate() {
-            let x = rect.left() + i as f32 * self.cell;
+            let x = rect.left() + (i as f32 + 0.5) * self.cell;
             let head = c.head.floor() as isize;
             for k in 0..c.len {
                 let row = head - k as isize;
                 if row < 0 || row as usize >= self.rows {
                     continue;
                 }
-                let y = rect.top() + row as f32 * self.cell;
+                let y = rect.top() + (row as f32 + 0.5) * self.cell;
+                let r = Rect::from_center_size(Pos2::new(x, y), vec2(quad, quad));
+                let uv = atlas.uv(c.glyphs[row as usize] as usize);
+                let fade = 1.0 - k as f32 / c.len as f32;
                 let color = if k == 0 {
                     theme::HEAD
                 } else {
-                    theme::GREEN.gamma_multiply(0.85 * (1.0 - k as f32 / c.len as f32))
+                    theme::GREEN.gamma_multiply(0.85 * fade)
                 };
-                painter.text(
-                    Pos2::new(x, y),
-                    Align2::LEFT_TOP,
-                    c.glyphs[row as usize],
-                    font.clone(),
-                    color.gamma_multiply(alpha),
-                );
+                glyphs.add_rect_with_uv(r, uv, color.gamma_multiply(alpha));
+                // The leading characters glow.
+                if k < 3 {
+                    let g = [0.7, 0.35, 0.15][k];
+                    glow.add_rect_with_uv(r, uv, theme::GREEN.gamma_multiply(g * alpha));
+                }
             }
         }
+        painter.add(Shape::mesh(glow));
+        painter.add(Shape::mesh(glyphs));
     }
 }
 

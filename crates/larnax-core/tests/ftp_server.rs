@@ -1,0 +1,217 @@
+//! Runs the FTP code and the engine against a real FTP server.
+//!
+//! Skipped unless `LARNAX_TEST_FTP=host:port` is set; the server must accept
+//! user `xbox`, password `xbox`, and allow writes. Any FTP server will do,
+//! e.g. Python's pyftpdlib or a softmodded Xbox.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use larnax_core::engine::{Engine, EngineConfig, Event, FsOp, FtpServer, JobState, Loc, Remote};
+use larnax_core::ftp::{EntryKind, Outcome, Session};
+use tokio::sync::mpsc;
+
+fn server() -> Option<(String, u16)> {
+    let v = std::env::var("LARNAX_TEST_FTP").ok()?;
+    let (host, port) = v.rsplit_once(':')?;
+    Some((host.to_string(), port.parse().ok()?))
+}
+
+fn scratch(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("larnax-{tag}-{}", fastrand::u64(..)));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn write(path: &Path, bytes: usize) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let data: Vec<u8> = (0..bytes).map(|i| (i * 31 % 251) as u8).collect();
+    std::fs::write(path, data).unwrap();
+}
+
+#[tokio::test]
+async fn session_uploads_renames_downloads_and_deletes() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/session-{}", fastrand::u32(..));
+    let dir = scratch("session");
+    let src = dir.join("in.bin");
+    write(&src, 300_000);
+
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    let stop = AtomicBool::new(false);
+    let remote = format!("{base}/a/b/in.bin");
+    let up = s.upload(&src, &remote, &stop, |_, _| {}).await.unwrap();
+    assert_eq!(up, Outcome::Complete(300_000));
+
+    let moved = format!("{base}/a/b/renamed.bin");
+    s.rename(&remote, &moved).await.unwrap();
+    let names: Vec<String> = s
+        .list(&format!("{base}/a/b"))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["renamed.bin"]);
+
+    let back = dir.join("out.bin");
+    let down = s.download(&moved, &back, &stop, |_, _| {}).await.unwrap();
+    assert_eq!(down, Outcome::Complete(300_000));
+    assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&back).unwrap());
+
+    s.delete_dir_all(&base).await.unwrap();
+    let root = s.list("/").await.unwrap();
+    assert!(!root.iter().any(|e| format!("/{}", e.name) == base));
+    s.quit().await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Waits until every job the engine has reported is finished or failed.
+async fn settle(events: &mut mpsc::UnboundedReceiver<Event>) -> Vec<String> {
+    let mut jobs = std::collections::HashMap::new();
+    let mut failures = Vec::new();
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .expect("engine went quiet")
+            .expect("engine stopped");
+        if let Event::Job(j) = e {
+            if let JobState::Failed(err) | JobState::Retrying { error: err, .. } = &j.state {
+                failures.push(format!("{}: {err}", j.src.name()));
+            }
+            jobs.insert(j.id, j.state.clone());
+            if !jobs.is_empty()
+                && jobs
+                    .values()
+                    .all(|s| s.is_finished() || matches!(s, JobState::Failed(_)))
+            {
+                return failures;
+            }
+        }
+    }
+}
+
+fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            let rel = p
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            if p.is_dir() {
+                out.push((format!("{rel}/"), Vec::new()));
+                stack.push(p);
+            } else {
+                out.push((rel, std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn engine_uploads_downloads_and_copies_between_servers() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/engine-{}", fastrand::u32(..));
+    let work = scratch("engine");
+    let src = work.join("pack");
+    write(&src.join("one.bin"), 70_000);
+    write(&src.join("sub/two.bin"), 1_000);
+    std::fs::create_dir_all(src.join("empty")).unwrap();
+
+    // Two saved servers pointing at the same place, so a server-to-server
+    // copy goes through staging.
+    let srv = |id: &str| FtpServer {
+        id: id.into(),
+        name: id.into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+    };
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: work.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![srv("a"), srv("b")]);
+    let a = Remote::Ftp("a".into());
+    let b = Remote::Ftp("b".into());
+
+    engine
+        .op(a.clone(), FsOp::Mkdir(base.clone()))
+        .await
+        .unwrap();
+
+    // Local → FTP.
+    engine.enqueue(
+        Loc::Local(src.clone()),
+        true,
+        0,
+        Loc::Remote(a.clone(), base.clone()),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    let listed = engine
+        .list(a.clone(), &format!("{base}/pack"))
+        .await
+        .unwrap();
+    let mut names: Vec<_> = listed.iter().map(|e| (e.name.clone(), e.kind)).collect();
+    names.sort_by(|x, y| x.0.cmp(&y.0));
+    assert_eq!(
+        names,
+        [
+            ("empty".to_string(), EntryKind::Dir),
+            ("one.bin".to_string(), EntryKind::File),
+            ("sub".to_string(), EntryKind::Dir),
+        ]
+    );
+
+    // FTP → FTP (server a to server b), through staging.
+    engine.enqueue(
+        Loc::Remote(a.clone(), format!("{base}/pack")),
+        true,
+        0,
+        Loc::Remote(b.clone(), format!("{base}/copied")),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+
+    // FTP → local, from the copy, and compare with the original.
+    let back = work.join("back");
+    engine.enqueue(
+        Loc::Remote(b.clone(), format!("{base}/copied/pack")),
+        true,
+        0,
+        Loc::Local(back.clone()),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    assert_eq!(tree(&src), tree(&back.join("pack")));
+    let staged: Vec<_> = std::fs::read_dir(work.join("staging"))
+        .map(|r| r.collect())
+        .unwrap_or_default();
+    assert!(staged.is_empty(), "staging files are cleaned up");
+
+    engine
+        .op(
+            a.clone(),
+            FsOp::Delete {
+                path: base.clone(),
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}

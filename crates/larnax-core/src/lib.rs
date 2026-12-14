@@ -25,6 +25,14 @@ pub fn config_dir() -> Option<PathBuf> {
         .map(|d| d.config_dir().to_path_buf())
 }
 
+/// Where Larnax keeps files it can rebuild, such as transfers staged on
+/// their way from one server to another.
+pub fn cache_dir() -> PathBuf {
+    directories::ProjectDirs::from("org", "Team Madmen", "Larnax")
+        .map(|d| d.cache_dir().to_path_buf())
+        .unwrap_or_else(|| std::env::temp_dir().join("larnax"))
+}
+
 /// A live Xbins connection: the FTP session, the login it used, and the IRC
 /// connection that delivered it (kept online while this lives).
 pub struct XbinsConnection {
