@@ -22,6 +22,9 @@ pub struct PaneSettings {
 #[serde(default)]
 pub struct Settings {
     pub motion: Motion,
+    pub theme: crate::theme::Theme,
+    /// The light theme `System` uses when the system is in light mode.
+    pub light_theme: crate::theme::Theme,
     /// The dial-in sound on the connect screen.
     pub sound: bool,
     /// Unpack downloaded archives.
@@ -53,6 +56,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             motion: Motion::Full,
+            theme: crate::theme::Theme::Dark,
+            light_theme: crate::theme::Theme::Lcd,
             sound: true,
             extract: true,
             delete_archives: false,

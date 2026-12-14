@@ -326,14 +326,14 @@ impl Pane {
             rect
         };
         let border = if glitching {
-            theme::AMBER
+            theme::p().amber
         } else if active {
-            theme::GREEN
+            theme::p().green
         } else {
-            theme::LINE
+            theme::p().line
         };
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, theme::PANEL);
+        painter.rect_filled(rect, 0.0, theme::p().panel);
 
         let bar = Rect::from_min_size(rect.min, vec2(rect.width(), 40.0));
         let head = Rect::from_min_size(bar.left_bottom(), vec2(rect.width(), 24.0));
@@ -353,7 +353,7 @@ impl Pane {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 let label = format!("[ {} ▾ ]", menu.label(&self.endpoint));
-                ui.menu_button(egui::RichText::new(label).color(theme::BRIGHT), |ui| {
+                ui.menu_button(egui::RichText::new(label).color(theme::p().bright), |ui| {
                     let mut choices = vec![
                         (Endpoint::Xbins, "XBINS".to_string()),
                         (Endpoint::Local, "LOCAL".to_string()),
@@ -387,9 +387,9 @@ impl Pane {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let edit = TextEdit::singleline(&mut self.filter)
                         .id(Id::unique(("filter", id)))
-                        .hint_text(egui::RichText::new("filter").color(theme::DIM))
+                        .hint_text(egui::RichText::new("filter").color(theme::p().dim))
                         .desired_width(120.0)
-                        .text_color(theme::GREEN);
+                        .text_color(theme::p().green);
                     let r = ui.add(edit);
                     if self.focus_filter {
                         r.request_focus();
@@ -409,7 +409,7 @@ impl Pane {
                     let mut text = self.path_label();
                     let fits = |t: &str| {
                         ui.painter()
-                            .layout_no_wrap(t.to_string(), font.clone(), theme::MID)
+                            .layout_no_wrap(t.to_string(), font.clone(), theme::p().mid)
                             .size()
                             .x
                             <= space.width() - 12.0
@@ -433,12 +433,16 @@ impl Pane {
                         Align2::LEFT_CENTER,
                         text,
                         font,
-                        theme::MID,
+                        theme::p().mid,
                     );
                 });
             },
         );
-        painter.hline(bar.x_range(), bar.bottom(), Stroke::new(1.0, theme::LINE));
+        painter.hline(
+            bar.x_range(),
+            bar.bottom(),
+            Stroke::new(1.0, theme::p().line),
+        );
 
         // Column header.
         let cols = Columns::new(head);
@@ -448,23 +452,27 @@ impl Pane {
             Align2::LEFT_CENTER,
             "NAME ▲",
             small.clone(),
-            theme::DIM,
+            theme::p().dim,
         );
         painter.text(
             Pos2::new(cols.size.right(), head.center().y),
             Align2::RIGHT_CENTER,
             "SIZE",
             small.clone(),
-            theme::DIM,
+            theme::p().dim,
         );
         painter.text(
             Pos2::new(cols.date.left(), head.center().y),
             Align2::LEFT_CENTER,
             "DATE",
             small,
-            theme::DIM,
+            theme::p().dim,
         );
-        painter.hline(head.x_range(), head.bottom(), Stroke::new(1.0, theme::LINE));
+        painter.hline(
+            head.x_range(),
+            head.bottom(),
+            Stroke::new(1.0, theme::p().line),
+        );
 
         // The listing, or rain while it loads.
         if let Some(path) = &self.loading {
@@ -491,25 +499,29 @@ impl Pane {
                 Align2::CENTER_CENTER,
                 format!("{text} {cursor}"),
                 theme::bold(13.0),
-                theme::BRIGHT,
+                theme::p().bright,
             );
-            painter.rect_filled(r.expand(6.0), 0.0, theme::BG.gamma_multiply(0.85));
+            painter.rect_filled(r.expand(6.0), 0.0, theme::p().bg.gamma_multiply(0.85));
             painter.text(
                 list.center(),
                 Align2::CENTER_CENTER,
                 format!("{text} {cursor}"),
                 theme::bold(13.0),
-                theme::BRIGHT,
+                theme::p().bright,
             );
         } else {
             self.show_list(ui, id, list, active, motion, now, actions);
         }
 
         // Footer.
-        painter.hline(foot.x_range(), foot.top(), Stroke::new(1.0, theme::LINE));
+        painter.hline(
+            foot.x_range(),
+            foot.top(),
+            Stroke::new(1.0, theme::p().line),
+        );
         let (text, color) = match &self.error {
-            Some(e) => (format!("⚠ {e}"), theme::AMBER),
-            None => (self.footer(), theme::DIM),
+            Some(e) => (format!("⚠ {e}"), theme::p().amber),
+            None => (self.footer(), theme::p().dim),
         };
         painter.with_clip_rect(foot).text(
             Pos2::new(foot.left() + 12.0, foot.center().y),
@@ -662,15 +674,15 @@ impl Pane {
         let misfit = self.fatx_target.is_some()
             && matches!(item, Item::Row(i) if fatx::problem(&self.rows[i].name).is_some());
         let (bg, fg) = if selected && active {
-            (theme::XBOX, theme::BG)
+            (theme::p().xbox, theme::p().bg)
         } else if selected {
-            (theme::SEL_BG, theme::BRIGHT)
+            (theme::p().sel_bg, theme::p().bright)
         } else if marked || misfit {
-            (Color32::TRANSPARENT, theme::AMBER)
+            (Color32::TRANSPARENT, theme::p().amber)
         } else if is_dir {
-            (Color32::TRANSPARENT, theme::GREEN)
+            (Color32::TRANSPARENT, theme::p().green)
         } else {
-            (Color32::TRANSPARENT, theme::MID)
+            (Color32::TRANSPARENT, theme::p().mid)
         };
         if bg != Color32::TRANSPARENT {
             painter.rect_filled(rect, 0.0, bg);
@@ -720,7 +732,7 @@ impl Pane {
             Align2::LEFT_CENTER,
             date,
             font,
-            if selected { fg } else { theme::DIM },
+            if selected { fg } else { theme::p().dim },
         );
     }
 }

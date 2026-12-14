@@ -214,6 +214,9 @@ pub struct EngineConfig {
     pub extract: bool,
     /// After unpacking a download on this computer, delete the archive.
     pub delete_archives: bool,
+    /// The saved FTP servers, known from the start so queued jobs that use
+    /// them can run straight away.
+    pub servers: Vec<FtpServer>,
 }
 
 impl Default for EngineConfig {
@@ -225,6 +228,7 @@ impl Default for EngineConfig {
             staging_dir: crate::cache_dir().join("staging"),
             extract: true,
             delete_archives: false,
+            servers: Vec::new(),
         }
     }
 }
@@ -464,7 +468,11 @@ impl Scheduler {
             lanes: Vec::new(),
             wanted_lanes: config.lanes.clamp(1, MAX_LANES),
             pending: VecDeque::new(),
-            servers: HashMap::new(),
+            servers: config
+                .servers
+                .into_iter()
+                .map(|s| (s.id.clone(), s))
+                .collect(),
             paused: false,
             dirty: false,
             events,

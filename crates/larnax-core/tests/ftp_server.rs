@@ -344,3 +344,79 @@ async fn archives_unpack_on_the_way() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(work);
 }
+
+/// An upload left in the queue runs when Larnax starts again: the engine
+/// knows the saved servers from the start, so it doesn't decide the server
+/// has gone.
+#[tokio::test]
+async fn queued_uploads_run_after_a_restart() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/restart-{}", fastrand::u32(..));
+    let work = scratch("restart");
+    let file = work.join("pending.bin");
+    write(&file, 10_000);
+    let queue = work.join("queue.json");
+    let a = Remote::Ftp("a".into());
+    let server = FtpServer {
+        id: "a".into(),
+        name: "a".into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx: false,
+    };
+
+    // First run: queue the upload while paused, then stop.
+    let (engine, _events) = Engine::start(EngineConfig {
+        queue_file: Some(queue.clone()),
+        staging_dir: work.join("staging"),
+        servers: vec![server.clone()],
+        ..EngineConfig::default()
+    });
+    engine.set_paused(true);
+    engine.enqueue(
+        Loc::Local(file.clone()),
+        false,
+        10_000,
+        Loc::Remote(a.clone(), base.clone()),
+    );
+    engine.shutdown().await;
+    assert!(
+        std::fs::read_to_string(&queue)
+            .unwrap()
+            .contains("pending.bin")
+    );
+
+    // Second run: it goes straight away.
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: Some(queue),
+        staging_dir: work.join("staging"),
+        servers: vec![server],
+        ..EngineConfig::default()
+    });
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    let names: Vec<String> = engine
+        .list(a.clone(), &base)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["pending.bin"]);
+    engine
+        .op(
+            a,
+            FsOp::Delete {
+                path: base,
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}

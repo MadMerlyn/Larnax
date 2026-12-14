@@ -192,6 +192,8 @@ pub struct App {
     offline: bool,
     /// Tab was pressed this frame (taken out before egui's focus moves see it).
     tab: bool,
+    /// The theme on screen (SYSTEM resolved to a real one).
+    shown_theme: theme::Theme,
     sound: Sound,
     /// 7-Zip or WinRAR, for RAR files, if installed.
     rar_tool: Option<PathBuf>,
@@ -199,9 +201,12 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install(&cc.egui_ctx);
-        rain::install_atlas(&cc.egui_ctx);
         let settings = Settings::load();
+        let settings_theme = settings
+            .theme
+            .resolve(cc.egui_ctx.system_theme(), settings.light_theme);
+        theme::install(&cc.egui_ctx, settings_theme);
+        rain::install_atlas(&cc.egui_ctx);
         let servers = servers::load();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -209,7 +214,7 @@ impl App {
             .build()
             .expect("tokio runtime");
         let (tx, rx) = mpsc::channel();
-        // LARNAX_OFFLINE=1: no IRC servers (so no bot requests), the queue
+        // LARNAX_OFFLINE=1: no real IRC servers (so no bot requests), the queue
         // kept in memory, and settings not saved. For working on the UI.
         let offline = std::env::var_os("LARNAX_OFFLINE").is_some();
         let (engine, mut events) = {
@@ -219,15 +224,18 @@ impl App {
                 handshake: HandshakeOptions::default(),
                 extract: settings.extract,
                 delete_archives: settings.delete_archives,
+                servers: servers.clone(),
                 ..EngineConfig::default()
             };
             if offline {
-                config.handshake.servers.clear();
+                // A reserved test address (RFC 5737) that never answers: the
+                // connect screen shows its dialling state, then gives up.
+                config.handshake.servers = vec!["192.0.2.1".into()];
+                config.handshake.parallel = 1;
                 config.queue_file = None;
             }
             Engine::start(config)
         };
-        engine.set_servers(servers.clone());
         let forward = tx.clone();
         let ctx = cc.egui_ctx.clone();
         rt.spawn(async move {
@@ -289,6 +297,7 @@ impl App {
             started: false,
             offline,
             tab: false,
+            shown_theme: settings_theme,
             sound: Sound::default(),
             rar_tool: larnax_core::extract::rar_tool(),
         }
@@ -1230,7 +1239,7 @@ impl App {
     fn header(&mut self, ui: &mut egui::Ui, motion: &MotionPolicy, dt: f32, now: f64) {
         let rect = ui.max_rect();
         let painter = ui.painter().clone();
-        painter.rect_filled(rect, 0.0, theme::BG);
+        painter.rect_filled(rect, 0.0, theme::p().bg);
         let rate: f64 = self
             .jobs
             .values()
@@ -1260,27 +1269,38 @@ impl App {
         let title = "L A R N A X";
         let left = Pos2::new(rect.left() + 20.0, rect.center().y) + jitter;
         let title_w = painter
-            .layout_no_wrap(title.into(), title_font.clone(), theme::BRIGHT)
+            .layout_no_wrap(title.into(), title_font.clone(), theme::p().bright)
             .size()
             .x;
         let sub = "v0.1 // TEAM MADMEN";
         let sub_w = painter
-            .layout_no_wrap(sub.into(), theme::font(13.0), theme::DIM)
+            .layout_no_wrap(sub.into(), theme::font(13.0), theme::p().dim)
             .size()
             .x;
         let tbox = Rect::from_min_size(
             Pos2::new(left.x, left.y - 18.0),
             vec2(title_w + sub_w + 44.0, 36.0),
         );
-        painter.rect_filled(tbox, 0.0, theme::BG.gamma_multiply(0.85));
-        painter.rect_stroke(tbox, 0.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
-        let glow = theme::GREEN.gamma_multiply(0.25);
-        for d in [
-            vec2(-1.0, 0.0),
-            vec2(1.0, 0.0),
-            vec2(0.0, -1.0),
-            vec2(0.0, 1.0),
-        ] {
+        painter.rect_filled(tbox, 0.0, theme::p().bg.gamma_multiply(0.85));
+        painter.rect_stroke(
+            tbox,
+            0.0,
+            Stroke::new(1.0, theme::p().line),
+            StrokeKind::Inside,
+        );
+        let glow = theme::p().green.gamma_multiply(0.25);
+        // A soft glow round the title on a dark screen; none on a light one.
+        let glow_dirs: &[egui::Vec2] = if theme::p().glow {
+            &[
+                vec2(-1.0, 0.0),
+                vec2(1.0, 0.0),
+                vec2(0.0, -1.0),
+                vec2(0.0, 1.0),
+            ]
+        } else {
+            &[]
+        };
+        for &d in glow_dirs {
             painter.text(
                 Pos2::new(tbox.left() + 14.0, tbox.center().y) + d,
                 Align2::LEFT_CENTER,
@@ -1295,9 +1315,9 @@ impl App {
             title,
             title_font,
             if glitching {
-                theme::AMBER
+                theme::p().amber
             } else {
-                theme::BRIGHT
+                theme::p().bright
             },
         );
         painter.text(
@@ -1305,7 +1325,7 @@ impl App {
             Align2::LEFT_CENTER,
             sub,
             theme::font(13.0),
-            theme::DIM,
+            theme::p().dim,
         );
 
         // Status box.
@@ -1327,17 +1347,17 @@ impl App {
             .count();
         let parts = [
             (format!("{dot} {state}"), color),
-            (format!("LANES {}", self.settings.lanes), theme::MID),
-            (format!("▼ {}", theme::rate(rate)), theme::MID),
+            (format!("LANES {}", self.settings.lanes), theme::p().mid),
+            (format!("▼ {}", theme::rate(rate)), theme::p().mid),
             (
                 format!(
                     "Q {active}/{open}{}",
                     if self.paused { " PAUSED" } else { "" }
                 ),
                 if self.paused {
-                    theme::AMBER
+                    theme::p().amber
                 } else {
-                    theme::MID
+                    theme::p().mid
                 },
             ),
         ];
@@ -1352,8 +1372,13 @@ impl App {
             vec2(total, 30.0),
         );
         if sbox.left() > tbox.right() + 12.0 {
-            painter.rect_filled(sbox, 0.0, theme::BG.gamma_multiply(0.85));
-            painter.rect_stroke(sbox, 0.0, Stroke::new(1.0, theme::LINE), StrokeKind::Inside);
+            painter.rect_filled(sbox, 0.0, theme::p().bg.gamma_multiply(0.85));
+            painter.rect_stroke(
+                sbox,
+                0.0,
+                Stroke::new(1.0, theme::p().line),
+                StrokeKind::Inside,
+            );
             let mut x = sbox.left() + 14.0;
             for ((t, c), w) in parts.iter().zip(widths) {
                 painter.text(
@@ -1369,7 +1394,7 @@ impl App {
         painter.hline(
             rect.x_range(),
             rect.bottom() - 0.5,
-            Stroke::new(1.0, theme::XBOX),
+            Stroke::new(1.0, theme::p().xbox),
         );
     }
 
@@ -1379,7 +1404,7 @@ impl App {
             .iter()
             .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Online { .. }))
         {
-            ("●", "XBINS ONLINE", theme::GREEN)
+            ("●", "XBINS ONLINE", theme::p().green)
         } else if self
             .lanes
             .iter()
@@ -1390,15 +1415,15 @@ impl App {
             } else {
                 "○"
             };
-            (dot, "CONNECTING", theme::BRIGHT)
+            (dot, "CONNECTING", theme::p().bright)
         } else if self
             .lanes
             .iter()
             .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Error(_)))
         {
-            ("●", "XBINS ERROR", theme::AMBER)
+            ("●", "XBINS ERROR", theme::p().amber)
         } else {
-            ("○", "XBINS OFF", theme::DIM)
+            ("○", "XBINS OFF", theme::p().dim)
         }
     }
 
@@ -1463,9 +1488,9 @@ impl App {
             ui.label(
                 RichText::new("QUEUE")
                     .font(theme::bold(13.0))
-                    .color(theme::GREEN),
+                    .color(theme::p().green),
             );
-            ui.label(RichText::new(counts.summary()).color(theme::DIM));
+            ui.label(RichText::new(counts.summary()).color(theme::p().dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let log_label = if self.settings.show_log {
                     "LOG ▾"
@@ -1498,8 +1523,11 @@ impl App {
             });
         });
         let sep = ui.cursor().top();
-        ui.painter()
-            .hline(ui.max_rect().x_range(), sep, Stroke::new(1.0, theme::LINE));
+        ui.painter().hline(
+            ui.max_rect().x_range(),
+            sep,
+            Stroke::new(1.0, theme::p().line),
+        );
         ui.add_space(4.0);
 
         let log_h = if self.settings.show_log {
@@ -1514,7 +1542,7 @@ impl App {
             if jobs.is_empty() {
                 ui.label(
                     RichText::new("  nothing queued · select something on Xbins and press F5")
-                        .color(theme::DIM),
+                        .color(theme::p().dim),
                 );
                 return;
             }
@@ -1538,10 +1566,13 @@ impl App {
 
         if self.settings.show_log {
             let top = ui.cursor().top();
-            ui.painter()
-                .hline(ui.max_rect().x_range(), top, Stroke::new(1.0, theme::LINE));
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                top,
+                Stroke::new(1.0, theme::p().line),
+            );
             let rect = Rect::from_min_max(Pos2::new(ui.max_rect().left(), top), ui.max_rect().max);
-            ui.painter().rect_filled(rect, 0.0, theme::BG);
+            ui.painter().rect_filled(rect, 0.0, theme::p().bg);
             ui.add_space(4.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             ScrollArea::vertical()
@@ -1561,7 +1592,7 @@ impl App {
                                 Align2::LEFT_CENTER,
                                 "_█",
                                 font.clone(),
-                                theme::GREEN,
+                                theme::p().green,
                             );
                             continue;
                         };
@@ -1570,21 +1601,25 @@ impl App {
                             Align2::LEFT_CENTER,
                             &l.time,
                             font.clone(),
-                            theme::DIM,
+                            theme::p().dim,
                         );
                         painter.text(
                             Pos2::new(rect.left() + 76.0, y),
                             Align2::LEFT_CENTER,
                             l.src,
                             font.clone(),
-                            theme::GREEN,
+                            theme::p().green,
                         );
                         painter.text(
                             Pos2::new(rect.left() + 116.0, y),
                             Align2::LEFT_CENTER,
                             &l.msg,
                             font.clone(),
-                            if l.warn { theme::AMBER } else { theme::MID },
+                            if l.warn {
+                                theme::p().amber
+                            } else {
+                                theme::p().mid
+                            },
                         );
                         resp.on_hover_text(&l.msg);
                     }
@@ -1604,7 +1639,7 @@ impl App {
             let resp = ui.interact(cell, Id::unique(("key", i)), Sense::click());
             let painter = ui.painter();
             let kw = painter
-                .layout_no_wrap(k.to_string(), theme::bold(13.0), theme::BG)
+                .layout_no_wrap(k.to_string(), theme::bold(13.0), theme::p().bg)
                 .size()
                 .x
                 + 16.0;
@@ -1613,9 +1648,9 @@ impl App {
                 key_rect,
                 0.0,
                 if resp.hovered() {
-                    theme::GREEN
+                    theme::p().green
                 } else {
-                    theme::XBOX
+                    theme::p().xbox
                 },
             );
             painter.text(
@@ -1623,14 +1658,14 @@ impl App {
                 Align2::CENTER_CENTER,
                 k,
                 theme::bold(13.0),
-                theme::BG,
+                theme::p().bg,
             );
             painter.with_clip_rect(cell).text(
                 Pos2::new(key_rect.right() + 10.0, cell.center().y),
                 Align2::LEFT_CENTER,
                 label,
                 theme::font(13.0),
-                theme::BRIGHT,
+                theme::p().bright,
             );
             if resp.clicked() {
                 clicked = Some(*cmd);
@@ -1705,12 +1740,12 @@ impl App {
             if xbox.is_some()
                 && let Some(why) = fatx::problem(name.trim())
             {
-                ui.label(RichText::new(format!("⚠ {why}")).color(theme::AMBER));
+                ui.label(RichText::new(format!("⚠ {why}")).color(theme::p().amber));
             }
         };
         let frame = Frame::NONE
-            .fill(theme::PANEL)
-            .stroke(Stroke::new(1.0, theme::GREEN))
+            .fill(theme::p().panel)
+            .stroke(Stroke::new(1.0, theme::p().green))
             .inner_margin(Margin::same(18));
         let resp = egui::Modal::new(Id::unique("dialog"))
             .frame(frame)
@@ -1733,7 +1768,7 @@ impl App {
                     }
                     Dialog::Rename { from, to, .. } => {
                         title(ui, "RENAME");
-                        ui.label(RichText::new(from.as_str()).color(theme::DIM));
+                        ui.label(RichText::new(from.as_str()).color(theme::p().dim));
                         let r = ui.add(egui::TextEdit::singleline(to).desired_width(f32::INFINITY));
                         if focus {
                             r.request_focus();
@@ -1755,7 +1790,7 @@ impl App {
                             RichText::new(format!(
                                 "Delete {what}? Folders go with everything in them."
                             ))
-                            .color(theme::AMBER),
+                            .color(theme::p().amber),
                         );
                         apply |= ui.input(|i| i.key_pressed(Key::Enter));
                         let (ok, cancel) = buttons(ui, "DELETE");
@@ -1764,7 +1799,24 @@ impl App {
                     }
                     Dialog::Setup => {
                         title(ui, "SETUP");
-                        ui.label(RichText::new("MOTION").color(theme::DIM));
+                        ui.label(RichText::new("THEME").color(theme::p().dim));
+                        ui.horizontal(|ui| {
+                            for t in theme::Theme::ALL {
+                                if ui
+                                    .selectable_label(self.settings.theme == t, t.label())
+                                    .clicked()
+                                {
+                                    // Applied by the frame loop, which follows
+                                    // the system for SYSTEM.
+                                    self.settings.theme = t;
+                                    if t.is_light() {
+                                        self.settings.light_theme = t;
+                                    }
+                                }
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("MOTION").color(theme::p().dim));
                         ui.horizontal(|ui| {
                             for m in Motion::ALL {
                                 ui.selectable_value(&mut self.settings.motion, m, m.label());
@@ -1775,12 +1827,12 @@ impl App {
                                 RichText::new(
                                     "Windows has animations off, so the rain stays still.",
                                 )
-                                .color(theme::DIM)
+                                .color(theme::p().dim)
                                 .font(theme::font(12.0)),
                             );
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new("XBINS CONNECTIONS").color(theme::DIM));
+                        ui.label(RichText::new("XBINS CONNECTIONS").color(theme::p().dim));
                         ui.horizontal(|ui| {
                             for n in 1..=larnax_core::engine::MAX_LANES {
                                 if ui
@@ -1798,7 +1850,7 @@ impl App {
                                 "Each connection is a separate login from the Xbins bot. \
                                  With one, browsing pauses the download for a moment.",
                             )
-                            .color(theme::DIM)
+                            .color(theme::p().dim)
                             .font(theme::font(12.0)),
                         );
                         ui.add_space(8.0);
@@ -1812,7 +1864,7 @@ impl App {
                             }
                         });
                         ui.add_space(8.0);
-                        ui.label(RichText::new("ARCHIVES").color(theme::DIM));
+                        ui.label(RichText::new("ARCHIVES").color(theme::p().dim));
                         let before = (self.settings.extract, self.settings.delete_archives);
                         ui.checkbox(
                             &mut self.settings.extract,
@@ -1833,7 +1885,11 @@ impl App {
                             Some(t) => format!("RAR files open with {}", t.display()),
                             None => "RAR files need 7-Zip or WinRAR installed".to_string(),
                         };
-                        ui.label(RichText::new(rar).color(theme::DIM).font(theme::font(12.0)));
+                        ui.label(
+                            RichText::new(rar)
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
+                        );
                         ui.add_space(8.0);
                         ui.checkbox(&mut self.settings.raw_irc, "Show raw IRC lines in the log");
                         ui.add_space(8.0);
@@ -1862,10 +1918,12 @@ impl App {
                                      text: &mut String,
                                      hint: &str,
                                      secret: bool| {
-                                        ui.label(RichText::new(label).color(theme::DIM));
+                                        ui.label(RichText::new(label).color(theme::p().dim));
                                         let r = ui.add(
                                             egui::TextEdit::singleline(text)
-                                                .hint_text(RichText::new(hint).color(theme::LINE))
+                                                .hint_text(
+                                                    RichText::new(hint).color(theme::p().line),
+                                                )
                                                 .password(secret)
                                                 .desired_width(280.0),
                                         );
@@ -1890,11 +1948,11 @@ impl App {
                                 "A softmodded Xbox usually takes user xbox, password xbox. \
                                  The password is kept in your system keychain.",
                             )
-                            .color(theme::DIM)
+                            .color(theme::p().dim)
                             .font(theme::font(12.0)),
                         );
                         if let Some(e) = &form.error {
-                            ui.label(RichText::new(format!("⚠ {e}")).color(theme::AMBER));
+                            ui.label(RichText::new(format!("⚠ {e}")).color(theme::p().amber));
                         }
                         let (ok, cancel) = buttons(ui, "SAVE");
                         if ok || ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1907,16 +1965,16 @@ impl App {
                     Dialog::Servers { form: None, .. } => {
                         title(ui, "FTP SERVERS");
                         if self.servers.is_empty() {
-                            ui.label(RichText::new("No servers saved yet.").color(theme::DIM));
+                            ui.label(RichText::new("No servers saved yet.").color(theme::p().dim));
                         }
                         for srv in &self.servers {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(srv.name.to_uppercase()).color(theme::BRIGHT),
+                                    RichText::new(srv.name.to_uppercase()).color(theme::p().bright),
                                 );
                                 ui.label(
                                     RichText::new(format!("{}:{}", srv.host, srv.port))
-                                        .color(theme::DIM),
+                                        .color(theme::p().dim),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui.small_button("DELETE").clicked() {
@@ -2052,6 +2110,14 @@ impl eframe::App for App {
                 self.show_endpoint(i, e);
             }
         }
+        let want = self
+            .settings
+            .theme
+            .resolve(ctx.system_theme(), self.settings.light_theme);
+        if want != self.shown_theme {
+            self.shown_theme = want;
+            theme::apply(&ctx, want);
+        }
         self.drain();
         self.keys();
         let motion = self.motion();
@@ -2059,11 +2125,11 @@ impl eframe::App for App {
 
         Panel::top("header")
             .exact_size(72.0)
-            .frame(Frame::NONE.fill(theme::BG))
+            .frame(Frame::NONE.fill(theme::p().bg))
             .show(ui, |ui| self.header(ui, &motion, dt, now));
         Panel::bottom("keys")
             .exact_size(30.0)
-            .frame(Frame::NONE.fill(theme::BAR))
+            .frame(Frame::NONE.fill(theme::p().bar))
             .show(ui, |ui| self.keybar(ui));
         let queue = Panel::bottom("queue")
             .resizable(true)
@@ -2071,8 +2137,8 @@ impl eframe::App for App {
             .size_range(90.0..=800.0)
             .frame(
                 Frame::NONE
-                    .fill(theme::PANEL)
-                    .stroke(Stroke::new(1.0, theme::LINE))
+                    .fill(theme::p().panel)
+                    .stroke(Stroke::new(1.0, theme::p().line))
                     .inner_margin(Margin::symmetric(12, 8))
                     .outer_margin(Margin {
                         left: 12,
@@ -2084,7 +2150,11 @@ impl eframe::App for App {
             .show(ui, |ui| self.queue_ui(ui));
         self.settings.queue_height = queue.response.rect.height();
         egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(theme::BG).inner_margin(Margin::same(12)))
+            .frame(
+                Frame::NONE
+                    .fill(theme::p().bg)
+                    .inner_margin(Margin::same(12)),
+            )
             .show(ui, |ui| self.panes_ui(ui, &motion, dt, now));
 
         self.overlay_ui(&ctx, &motion, dt, now);
@@ -2126,7 +2196,7 @@ impl eframe::App for App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BG.to_normalized_gamma_f32()
+        theme::p().bg.to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self) {
@@ -2185,13 +2255,13 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     let painter = ui.painter();
     let font = theme::font(13.0);
     let (label, fg, bar) = match &job.state {
-        JobState::Active { .. } => ("ACTIVE", theme::GREEN, theme::GREEN),
-        JobState::Extracting { .. } => ("UNPACK", theme::BRIGHT, theme::BRIGHT),
-        JobState::Waiting => ("WAIT", theme::GREEN, theme::GREEN),
-        JobState::Retrying { .. } => ("RETRY", theme::AMBER, theme::AMBER),
-        JobState::Failed(_) => ("FAILED", theme::ORANGE, theme::ORANGE),
-        JobState::Done(_) => ("DONE", theme::DIM, theme::DIM),
-        JobState::Cancelled => ("CANCEL", theme::DIM, theme::DIM),
+        JobState::Active { .. } => ("ACTIVE", theme::p().green, theme::p().green),
+        JobState::Extracting { .. } => ("UNPACK", theme::p().bright, theme::p().bright),
+        JobState::Waiting => ("WAIT", theme::p().green, theme::p().green),
+        JobState::Retrying { .. } => ("RETRY", theme::p().amber, theme::p().amber),
+        JobState::Failed(_) => ("FAILED", theme::p().orange, theme::p().orange),
+        JobState::Done(_) => ("DONE", theme::p().dim, theme::p().dim),
+        JobState::Cancelled => ("CANCEL", theme::p().dim, theme::p().dim),
     };
     let (pct, info) = match &job.state {
         JobState::Active { .. } if job.is_dir => (0.0, "listing folder".to_string()),
@@ -2292,14 +2362,14 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
             Align2::LEFT_CENTER,
             warn,
             font.clone(),
-            theme::AMBER,
+            theme::p().amber,
         );
     }
-    painter.rect_filled(bar_r, 0.0, theme::BG);
+    painter.rect_filled(bar_r, 0.0, theme::p().bg);
     painter.rect_stroke(
         bar_r,
         0.0,
-        Stroke::new(1.0, theme::LINE),
+        Stroke::new(1.0, theme::p().line),
         StrokeKind::Inside,
     );
     if pct > 0.0 {
@@ -2318,9 +2388,9 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     );
     let info_r = Rect::from_min_size(Pos2::new(info_x, rect.top()), vec2(info_w, rect.height()));
     let info_color = match job.state {
-        JobState::Failed(_) => theme::ORANGE,
-        JobState::Retrying { .. } => theme::AMBER,
-        _ => theme::MID,
+        JobState::Failed(_) => theme::p().orange,
+        JobState::Retrying { .. } => theme::p().amber,
+        _ => theme::p().mid,
     };
     painter.with_clip_rect(info_r).text(
         Pos2::new(info_x, cy),
@@ -2346,9 +2416,9 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
         "✕",
         theme::font(13.0),
         if resp.hovered() {
-            theme::ORANGE
+            theme::p().orange
         } else {
-            theme::DIM
+            theme::p().dim
         },
     );
     if let JobState::Retrying { error, .. } | JobState::Failed(error) = &job.state {
@@ -2365,17 +2435,24 @@ fn paint_overlay(
     motion: &MotionPolicy,
     now: f64,
 ) {
-    painter.rect_filled(screen, 0.0, theme::BG);
+    painter.rect_filled(screen, 0.0, theme::p().bg);
     if motion.rain {
         o.rain.paint(painter, screen, 0.8 * motion.strength);
     }
     let c = screen.center();
     let block = Rect::from_center_size(c, vec2(screen.width().min(760.0), 300.0));
-    painter.rect_filled(block.expand(16.0), 0.0, theme::BG.gamma_multiply(0.9));
+    painter.rect_filled(block.expand(16.0), 0.0, theme::p().bg.gamma_multiply(0.9));
     painter.rect_stroke(
         block.expand(16.0),
         0.0,
-        Stroke::new(1.0, if o.failed { theme::AMBER } else { theme::XBOX }),
+        Stroke::new(
+            1.0,
+            if o.failed {
+                theme::p().amber
+            } else {
+                theme::p().xbox
+            },
+        ),
         StrokeKind::Inside,
     );
     let title = "L A R N A X";
@@ -2389,14 +2466,14 @@ fn paint_overlay(
         Align2::CENTER_CENTER,
         title_text,
         theme::bold(40.0),
-        theme::BRIGHT,
+        theme::p().bright,
     );
     painter.text(
         Pos2::new(c.x, block.top() + 58.0),
         Align2::CENTER_CENTER,
         "OPEN THE CHEST. EMBRACE THE MADNESS.",
         theme::font(13.0),
-        theme::DIM,
+        theme::p().dim,
     );
     let shown = o.lines.len().saturating_sub(8);
     let mut y = block.top() + 96.0;
@@ -2417,7 +2494,11 @@ fn paint_overlay(
             Align2::LEFT_TOP,
             format!("> {}{cursor}", rain::decode(text, progress)),
             theme::font(13.0),
-            if *warn { theme::AMBER } else { theme::GREEN },
+            if *warn {
+                theme::p().amber
+            } else {
+                theme::p().green
+            },
         );
         y += 20.0;
     }
@@ -2431,7 +2512,7 @@ fn paint_overlay(
         Align2::CENTER_BOTTOM,
         hint,
         theme::font(11.0),
-        theme::DIM,
+        theme::p().dim,
     );
 }
 
@@ -2439,7 +2520,7 @@ fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .font(theme::bold(16.0))
-            .color(theme::BRIGHT),
+            .color(theme::p().bright),
     );
     ui.add_space(6.0);
 }

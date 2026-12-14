@@ -34,9 +34,6 @@ Builds for Windows, Linux and macOS are on the [Releases](https://github.com/Mad
 page. They aren't signed yet: on Windows, SmartScreen may warn about an unknown publisher (choose
 **More info**, then **Run anyway**); on macOS, right-click Larnax.app and choose **Open** the first time.
 
-To make a release, set the version in `Cargo.toml`, then push a tag such as `v0.1.0`. GitHub
-Actions builds all three and attaches them to a draft release to check and publish.
-
 ## Building
 
 Requires [Rust](https://rustup.rs) (stable).
@@ -65,6 +62,10 @@ extension, and names that would then clash get `~1`, `~2`. While an Xbox is open
 pane, files that will be renamed show in amber with a ⚠; hover one to see its new name. The
 queue shows what each one is saved as.
 
+Three looks, chosen in Setup: **Dark** (phosphor green on black), **Paper** (green ink on
+off-white) and **LCD** (dark ink on a handheld-style grey-green screen), or **System**, which
+follows Windows' light/dark setting using the light theme you last picked.
+
 Downloaded zip, 7z and rar files are unpacked (Setup → Archives; on by default). An archive
 unpacks next to itself into a folder named after it, or, if everything in it sits in one
 top-level folder, into that folder. The archive is kept unless you choose to delete it. An
@@ -86,7 +87,7 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | F5 | Copy to the other pane (Xbins, FTP servers and local folders, any direction except into Xbins) |
 | F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
-| F9 | Setup (motion, Xbins connections) |
+| F9 | Setup (theme, motion, Xbins connections, archives) |
 | F10 | Quit |
 
 ## Credits

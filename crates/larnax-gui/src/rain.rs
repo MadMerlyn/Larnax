@@ -283,6 +283,9 @@ impl Rain {
         let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
         // The quad covers the whole atlas slot; the glyph fills ~85% of a cell.
         let quad = self.cell * 0.85 * SLOT as f32 / GLYPH_PX;
+        let pal = theme::p();
+        let glowing = pal.glow;
+        let alpha = alpha * pal.rain;
         let mut glyphs = Mesh::with_texture(atlas.tex.id());
         let mut glow = Mesh::with_texture(atlas.glow.id());
         for (i, c) in self.cols.iter().enumerate() {
@@ -298,15 +301,15 @@ impl Rain {
                 let uv = atlas.uv(c.glyphs[row as usize] as usize);
                 let fade = 1.0 - k as f32 / c.len as f32;
                 let color = if k == 0 {
-                    theme::HEAD
+                    theme::p().head
                 } else {
-                    theme::GREEN.gamma_multiply(0.85 * fade)
+                    theme::p().green.gamma_multiply(0.85 * fade)
                 };
                 glyphs.add_rect_with_uv(r, uv, color.gamma_multiply(alpha));
-                // The leading characters glow.
-                if k < 3 {
+                // The leading characters glow (on a dark screen).
+                if glowing && k < 3 {
                     let g = [0.7, 0.35, 0.15][k];
-                    glow.add_rect_with_uv(r, uv, theme::GREEN.gamma_multiply(g * alpha));
+                    glow.add_rect_with_uv(r, uv, theme::p().green.gamma_multiply(g * alpha));
                 }
             }
         }
