@@ -25,6 +25,7 @@ lists what to try and how to report problems.
 
 - Automatic Xbins login through EFnet `#xbins` (no IRC client needed)
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
+- Finds Xboxes on your network, and shows programs' real titles from their XBE files
 - A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
@@ -62,6 +63,16 @@ without `" * + , / : ; < > ? \ |` or non-ASCII letters. Long names are cut down 
 extension, and names that would then clash get `~1`, `~2`. While an Xbox is open in the other
 pane, files that will be renamed show in amber with a ⚠; hover one to see its new name. The
 queue shows what each one is saved as.
+
+To find an Xbox, press **SCAN LAN** in the add-server form. It knocks on the FTP port of every
+address on this computer's local networks, reads each server's greeting and logs in to none of
+them. Servers whose greeting names an Xbox dashboard are marked XBOX. Picking one fills in the
+form (with the usual `xbox`/`xbox` login), and nothing is saved until you press SAVE.
+
+On an Xbox, and in local folders, programs show their real titles next to their names: a
+folder's `default.xbe`, or any `.xbe` file, is read for the title stored inside it (hover for
+the title ID). Only the first 16 KB of each file is read, one at a time in the background, and
+never from Xbins. The filter matches titles as well as names.
 
 Three looks, chosen in Setup: **Dark** (phosphor green on black), **Paper** (green ink on
 off-white) and **LCD** (dark ink on a handheld-style grey-green screen), or **System**, which

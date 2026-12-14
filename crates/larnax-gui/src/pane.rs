@@ -12,6 +12,7 @@ use eframe::egui::{
 use larnax_core::engine::{Remote, ServerId};
 use larnax_core::fatx;
 use larnax_core::ftp::{Entry, EntryKind};
+use larnax_core::xbe::XbeInfo;
 use serde::{Deserialize, Serialize};
 
 use crate::rain::{self, MotionPolicy, Rain};
@@ -97,6 +98,9 @@ pub struct Pane {
     /// The other pane is an Xbox: names it can't take as they are are
     /// flagged here (the server's name, for the tooltip).
     pub fatx_target: Option<String>,
+    /// Program titles read from XBEs, by row name: a folder's
+    /// `default.xbe`, or the `.xbe` file itself.
+    pub titles: HashMap<String, XbeInfo>,
     decode_start: f64,
     glitch_until: f64,
     /// Names deleted a moment ago, still falling away: (name, start time).
@@ -129,6 +133,7 @@ impl Pane {
             focus_filter: false,
             scroll_to_selected: false,
             fatx_target: None,
+            titles: HashMap::new(),
             decode_start: f64::NEG_INFINITY,
             glitch_until: f64::NEG_INFINITY,
             dying: Vec::new(),
@@ -202,7 +207,14 @@ impl Pane {
             self.rows
                 .iter()
                 .enumerate()
-                .filter(|(_, r)| needle.is_empty() || r.name.to_lowercase().contains(&needle))
+                .filter(|(_, r)| {
+                    needle.is_empty()
+                        || r.name.to_lowercase().contains(&needle)
+                        || self
+                            .titles
+                            .get(&r.name)
+                            .is_some_and(|t| t.title.to_lowercase().contains(&needle))
+                })
                 .map(|(i, _)| Item::Row(i)),
         );
         items
@@ -256,6 +268,7 @@ impl Pane {
     pub fn set_rows(&mut self, mut rows: Vec<Row>, now: f64) {
         sort_rows(&mut rows);
         self.rows = rows;
+        self.titles.clear();
         self.marked
             .retain(|m| self.rows.iter().any(|r| &r.name == m));
         self.loading = None;
@@ -606,12 +619,21 @@ impl Pane {
                 if resp.double_clicked() {
                     actions.push(PaneAction::Open(item));
                 }
-                if let (Some(target), Item::Row(i)) = (&self.fatx_target, item) {
+                if let Item::Row(i) = item {
                     let name = &self.rows[i].name;
-                    if let Some(why) = fatx::problem(name) {
-                        resp.on_hover_text(format!(
-                            "{why}: becomes {} on {target}",
-                            fatx::name(name)
+                    let mut tip = Vec::new();
+                    if let Some(t) = self.titles.get(name) {
+                        tip.push(format!("{} · title ID {}", t.title, t.title_id_text()));
+                    }
+                    if let Some(target) = &self.fatx_target
+                        && let Some(why) = fatx::problem(name)
+                    {
+                        tip.push(format!("{why}: becomes {} on {target}", fatx::name(name)));
+                    }
+                    if !tip.is_empty() {
+                        resp.on_hover_text(tip.join(
+                            "
+",
                         ));
                     }
                 }
@@ -711,15 +733,32 @@ impl Pane {
         } else {
             " "
         };
-        painter
-            .with_clip_rect(cols.name.expand2(vec2(14.0, 0.0)))
-            .text(
-                Pos2::new(cols.name.left() - 12.0, rect.center().y),
+        let name_clip = painter.with_clip_rect(cols.name.expand2(vec2(14.0, 0.0)));
+        let drawn = name_clip.text(
+            Pos2::new(cols.name.left() - 12.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            format!("{prefix} {shown}"),
+            font.clone(),
+            fg,
+        );
+        // The program's title, dimmed, after the name.
+        if let Item::Row(i) = item
+            && let Some(t) = self.titles.get(&self.rows[i].name)
+            && !t.title.is_empty()
+        {
+            let title = if motion.effects {
+                rain::decode(&t.title, progress)
+            } else {
+                t.title.clone()
+            };
+            name_clip.text(
+                Pos2::new(drawn.right() + 16.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                format!("{prefix} {shown}"),
+                title,
                 font.clone(),
-                fg,
+                if selected { fg } else { theme::p().dim },
             );
+        }
         painter.text(
             Pos2::new(cols.size.right(), rect.center().y),
             Align2::RIGHT_CENTER,

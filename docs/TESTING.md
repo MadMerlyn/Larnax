@@ -1,10 +1,10 @@
-# Larnax 0.1.2 test checklist
+# Larnax 0.2.0 test checklist
 
 ## Before you start
 
 Work through the sections that apply to you and tick each item that works; anything that doesn't gets a report (template at the end). Every item is worth testing at least once, but the Xbox and Xbins sections matter most.
 
-- Download Larnax 0.1.2 (or later) for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
+- Download Larnax 0.2.0 (or later) for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
 - Have ready: a modded Xbox on the same network with its FTP server running (XBMC, UnleashX, Evox or similar), its IP address, and its FTP user and password (often `xbox` / `xbox`).
 - Optional for the archive tests: 7-Zip installed (needed for .rar files).
 - Note your system (Windows / macOS / Linux and version) and your Xbox's dashboard and FTP server; every report needs them.
@@ -64,6 +64,10 @@ This is the part least tested so far, so please be thorough. Back up anything im
 - [ ] Files with long names or characters such as + : ? show in amber with ⚠ while the Xbox is in the other pane; hovering shows the new name. After copying, the Xbox has the shortened name and the queue says "saved as …".
 - [ ] F7 or F2 on the Xbox with a name over 42 characters is refused with a reason.
 - [ ] Browsing the Xbox while something copies to it works.
+- [ ] With the Xbox on, + ADD FTP SERVER → SCAN LAN finds it within a few seconds and marks it XBOX. Picking it fills in the address and login. **Please report the greeting text it shows** (and your dashboard), even if it's marked right; if it isn't marked XBOX, that's a bug to report.
+- [ ] Browse into E:\\Apps (or E:\\Games): app folders show their real titles, dimmed, next to their names, filling in over a second or two. Hovering shows the title ID. Typing part of a title in the filter finds the folder.
+- [ ] Browsing into another folder while titles are still filling in isn't held up.
+- [ ] The same on your PC: a local folder of Xbox apps shows titles too.
 
 ## Unpacking archives
 
@@ -100,6 +104,6 @@ One report per problem, copied from this template. Screenshots of the window and
 **How often:** every time / sometimes / once
 **System:** Windows 11 / macOS 15 / Ubuntu 24.04 …
 **Xbox:** dashboard and FTP server (e.g. XBMC4Gamers, UnleashX)
-**Larnax version:** 0.1.2 (shown top left)
+**Larnax version:** 0.2.0 (shown top left)
 **Log / screenshots:**
 ```

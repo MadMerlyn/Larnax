@@ -6,6 +6,8 @@ pub mod extract;
 pub mod fatx;
 pub mod ftp;
 pub mod irc;
+pub mod lan;
+pub mod xbe;
 
 use std::path::PathBuf;
 

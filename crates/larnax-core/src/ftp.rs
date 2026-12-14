@@ -147,6 +147,43 @@ impl Session {
         Ok(timed(self.ftp.size(remote)).await? as u64)
     }
 
+    /// Reads up to `max` bytes from the start of `remote`, then stops the
+    /// transfer. `None` means the server says there is no such file.
+    pub async fn read_head(&mut self, remote: &str, max: usize) -> Result<Option<Vec<u8>>> {
+        let mut stream = match timed(self.ftp.retr_as_stream(remote)).await {
+            Ok(s) => s,
+            // 550 not found / not a file, 450 unavailable, 553 bad name.
+            Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
+                if matches!(r.status.code(), 450 | 550 | 553) =>
+            {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let mut data = Vec::with_capacity(max);
+        let mut buf = vec![0u8; CHUNK.min(max.max(1))];
+        while data.len() < max {
+            let want = buf.len().min(max - data.len());
+            let n = match timeout(IO_TIMEOUT, stream.read(&mut buf[..want])).await {
+                Ok(r) => r?,
+                Err(_) => return Err(Error::Timeout),
+            };
+            if n == 0 {
+                timed(stream.finish()).await?;
+                return Ok(Some(data));
+            }
+            data.extend_from_slice(&buf[..n]);
+        }
+        match timed(self.ftp.abort(stream)).await {
+            Ok(()) => {}
+            Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
+                if matches!(r.status.code(), 225 | 226) => {}
+            // The control connection may be out of step now: replace it.
+            Err(_) => return Err(Error::Ftp(FtpError::BadResponse)),
+        }
+        Ok(Some(data))
+    }
+
     /// Keeps an idle session from timing out.
     pub async fn noop(&mut self) -> Result<()> {
         timed(self.ftp.noop()).await

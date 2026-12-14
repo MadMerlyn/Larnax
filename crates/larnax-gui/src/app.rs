@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -16,6 +18,8 @@ use larnax_core::engine::{
 };
 use larnax_core::fatx;
 use larnax_core::ftp::{self, Entry};
+use larnax_core::lan;
+use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
 use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, Row};
@@ -30,6 +34,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const QUEUE_ROW_H: f32 = 20.0;
 const REVEAL_SECS: f64 = 0.9;
 const LINE_DECODE_SECS: f64 = 0.5;
+/// Folders and XBEs looked at for titles in one listing, at most.
+const TITLE_CAP: usize = 300;
+
+/// Where an XBE is: this computer (`None`) or a remote, and its path.
+type TitleKey = (Option<Remote>, String);
 
 enum Msg {
     Engine(Event),
@@ -46,6 +55,16 @@ enum Msg {
         results: Vec<(String, Result<(), String>)>,
         select: Option<String>,
     },
+    /// An XBE's title was read (or found missing) for a pane's row.
+    Title {
+        pane: usize,
+        epoch: u64,
+        key: TitleKey,
+        row: String,
+        info: Option<XbeInfo>,
+    },
+    /// The LAN scan for FTP servers finished.
+    Scanned(Result<Vec<lan::Found>, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,6 +101,14 @@ struct ServerForm {
     password: String,
     fatx: bool,
     error: Option<String>,
+    /// The LAN scan, once started.
+    scan: Option<Scan>,
+}
+
+enum Scan {
+    Running,
+    Done(Vec<lan::Found>),
+    Failed(String),
 }
 
 impl ServerForm {
@@ -95,6 +122,7 @@ impl ServerForm {
             password: String::new(),
             fatx: true,
             error: None,
+            scan: None,
         }
     }
 
@@ -108,6 +136,7 @@ impl ServerForm {
             password: s.password.clone(),
             fatx: s.fatx,
             error: None,
+            scan: None,
         }
     }
 }
@@ -136,6 +165,7 @@ enum Dialog {
 }
 
 enum ServerAction {
+    Scan,
     Add,
     Edit(ServerId),
     Delete(ServerId),
@@ -184,6 +214,11 @@ pub struct App {
     paused: bool,
     log: VecDeque<LogLine>,
     xbins_cache: HashMap<String, (Vec<Row>, Instant)>,
+    /// XBE titles read so far; `None` where there was no XBE.
+    titles: HashMap<TitleKey, Option<XbeInfo>>,
+    /// Bumped whenever a pane's listing changes, so a title read for the
+    /// old listing stops.
+    title_gen: [Arc<AtomicU64>; 2],
     header_rain: Rain,
     header_glitch_until: f64,
     overlay: Option<Overlay>,
@@ -289,6 +324,8 @@ impl App {
             paused: false,
             log: VecDeque::new(),
             xbins_cache: HashMap::new(),
+            titles: HashMap::new(),
+            title_gen: Default::default(),
             header_rain: Rain::new(14.0),
             header_glitch_until: f64::NEG_INFINITY,
             overlay,
@@ -385,6 +422,12 @@ impl App {
 
     fn list_remote(&mut self, pane: usize, at: Remote, path: String, force: bool) {
         let now = self.now();
+        if force {
+            let inside = format!("{}/", path.trim_end_matches('/'));
+            let place = Some(at.clone());
+            self.titles
+                .retain(|(p, k), _| *p != place || !k.starts_with(&inside));
+        }
         if !force
             && at == Remote::Xbins
             && let Some((rows, listed)) = self.xbins_cache.get(&path)
@@ -412,6 +455,98 @@ impl App {
         });
     }
 
+    /// Shows the titles of the programs in a pane's listing: each folder's
+    /// `default.xbe` and each `.xbe` file. Known ones show at once; the rest
+    /// are read in the background, one at a time, local folders and Xbox
+    /// servers only (never Xbins, and not other FTP servers).
+    fn start_titles(&mut self, pane: usize) {
+        let epoch = self.title_gen[pane].fetch_add(1, Ordering::Relaxed) + 1;
+        let p = &self.panes[pane];
+        let place: Option<Remote> = match &p.endpoint {
+            Endpoint::Xbins => return,
+            Endpoint::Ftp(_) if self.pane_xbox(pane).is_none() => return,
+            Endpoint::Ftp(id) => Some(Remote::Ftp(id.clone())),
+            Endpoint::Local => None,
+        };
+        let local_dir = match &place {
+            None => match p.local_dir() {
+                Some(d) => Some(d),
+                None => return, // the drive list
+            },
+            Some(_) => None,
+        };
+        let remote_dir = p.remote_path();
+        let wanted: Vec<(String, String)> = p
+            .rows
+            .iter()
+            .filter(|r| r.is_dir || r.name.to_lowercase().ends_with(".xbe"))
+            .take(TITLE_CAP)
+            .map(|r| {
+                let path = match &local_dir {
+                    Some(d) if r.is_dir => d.join(&r.name).join("default.xbe"),
+                    Some(d) => d.join(&r.name),
+                    None if r.is_dir => {
+                        return (
+                            r.name.clone(),
+                            ftp::join(&ftp::join(&remote_dir, &r.name), "default.xbe"),
+                        );
+                    }
+                    None => return (r.name.clone(), ftp::join(&remote_dir, &r.name)),
+                };
+                (r.name.clone(), path.to_string_lossy().into_owned())
+            })
+            .collect();
+        let mut todo = Vec::new();
+        for (row, path) in wanted {
+            match self.titles.get(&(place.clone(), path.clone())) {
+                Some(Some(info)) => {
+                    self.panes[pane].titles.insert(row, info.clone());
+                }
+                Some(None) => {}
+                None => todo.push((row, path)),
+            }
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let current = self.title_gen[pane].clone();
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            for (row, path) in todo {
+                if current.load(Ordering::Relaxed) != epoch {
+                    return;
+                }
+                let head = match &place {
+                    Some(at) => {
+                        match engine.read_head(at.clone(), &path, xbe::HEAD_BYTES).await {
+                            Ok(h) => h,
+                            // The server is unhappy (or gone): leave the rest.
+                            Err(_) => return,
+                        }
+                    }
+                    None => {
+                        let p = path.clone();
+                        tokio::task::spawn_blocking(move || read_local_head(&p))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                };
+                let info = head.as_deref().and_then(xbe::parse);
+                let _ = tx.send(Msg::Title {
+                    pane,
+                    epoch,
+                    key: (place.clone(), path),
+                    row,
+                    info,
+                });
+                ctx.request_repaint();
+            }
+        });
+    }
+
     fn load_local(&mut self, pane: usize, dir: Option<PathBuf>, select: Option<String>) {
         let now = self.now();
         match pane::read_local(dir.as_deref()) {
@@ -420,6 +555,7 @@ impl App {
                 p.local_path = dir;
                 p.pending_select = select;
                 p.set_rows(rows, now);
+                self.start_titles(pane);
             }
             Err(e) => {
                 let shown = dir
@@ -444,6 +580,11 @@ impl App {
             }
             None => {
                 let dir = self.panes[pane].local_path.clone();
+                if let Some(d) = &dir {
+                    let inside = d.join("").to_string_lossy().into_owned();
+                    self.titles
+                        .retain(|(p, k), _| p.is_some() || !k.starts_with(&inside));
+                }
                 self.load_local(pane, dir, keep);
             }
         }
@@ -538,6 +679,31 @@ impl App {
                     results,
                     select,
                 } => self.ops_done(pane, kind, results, select),
+                Msg::Title {
+                    pane,
+                    epoch,
+                    key,
+                    row,
+                    info,
+                } => {
+                    if self.title_gen[pane].load(Ordering::Relaxed) == epoch
+                        && let Some(info) = &info
+                    {
+                        self.panes[pane].titles.insert(row, info.clone());
+                    }
+                    self.titles.insert(key, info);
+                }
+                Msg::Scanned(result) => {
+                    if let Some(Dialog::Servers {
+                        form: Some(form), ..
+                    }) = &mut self.dialog
+                    {
+                        form.scan = Some(match result {
+                            Ok(found) => Scan::Done(found),
+                            Err(e) => Scan::Failed(e),
+                        });
+                    }
+                }
             }
         }
     }
@@ -563,6 +729,7 @@ impl App {
                     let p = &mut self.panes[pane];
                     p.set_remote_path(path);
                     p.set_rows(rows, now);
+                    self.start_titles(pane);
                 }
                 if at == Remote::Xbins
                     && let Some(o) = &mut self.overlay
@@ -1022,6 +1189,16 @@ impl App {
     }
 
     // ------------------------------------------------------------ servers
+
+    /// Looks for FTP servers on the local network for the server form.
+    fn start_scan(&mut self) {
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let _ = tx.send(Msg::Scanned(lan::scan(21).await));
+            ctx.request_repaint();
+        });
+    }
 
     /// Saves the form; returns an error to show if it isn't valid.
     fn save_server(&mut self, form: &ServerForm, pane: Option<usize>) -> Result<(), String> {
@@ -1920,6 +2097,12 @@ impl App {
                             &mut form.fatx,
                             "Xbox (FATX): names copied here fit 42 characters",
                         );
+                        if form.id.is_none() {
+                            ui.add_space(4.0);
+                            if let Some(a) = scan_section(ui, form) {
+                                server_action = Some(a);
+                            }
+                        }
                         ui.label(
                             RichText::new(
                                 "A softmodded Xbox usually takes user xbox, password xbox. \
@@ -1982,6 +2165,12 @@ impl App {
             && let Some(action) = server_action
         {
             match action {
+                ServerAction::Scan => {
+                    if let Some(f) = form.as_mut() {
+                        f.scan = Some(Scan::Running);
+                        self.start_scan();
+                    }
+                }
                 ServerAction::Add => *form = Some(ServerForm::new()),
                 ServerAction::Edit(id) => {
                     *form = self
@@ -2510,4 +2699,92 @@ fn buttons(ui: &mut egui::Ui, ok: &str) -> (bool, bool) {
         r.1 = ui.button("CANCEL").clicked();
     });
     r
+}
+
+/// The first bytes of a local file, if it can be read.
+fn read_local_head(path: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::with_capacity(xbe::HEAD_BYTES);
+    std::fs::File::open(path)
+        .ok()?
+        .take(xbe::HEAD_BYTES as u64)
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
+/// The SCAN LAN button and its results in the add-server form. Picking a
+/// result fills the form in; nothing is saved until SAVE.
+fn scan_section(ui: &mut egui::Ui, form: &mut ServerForm) -> Option<ServerAction> {
+    let mut action = None;
+    let small = theme::font(12.0);
+    ui.horizontal(|ui| {
+        let running = matches!(form.scan, Some(Scan::Running));
+        if ui
+            .add_enabled(!running, egui::Button::new("SCAN LAN"))
+            .on_hover_text("Look for FTP servers, such as a softmodded Xbox, on this network")
+            .clicked()
+        {
+            action = Some(ServerAction::Scan);
+        }
+        let note = match &form.scan {
+            None => "finds Xboxes and other FTP servers on this network".to_string(),
+            Some(Scan::Running) => "scanning…".to_string(),
+            Some(Scan::Done(f)) if f.is_empty() => "no FTP servers answered".to_string(),
+            Some(Scan::Done(f)) => format!("{} found · pick one to fill in the form", f.len()),
+            Some(Scan::Failed(e)) => format!("⚠ {e}"),
+        };
+        ui.label(
+            RichText::new(note)
+                .color(theme::p().dim)
+                .font(small.clone()),
+        );
+    });
+    let mut pick = None;
+    if let Some(Scan::Done(found)) = &form.scan
+        && !found.is_empty()
+    {
+        ScrollArea::vertical()
+            .id_salt("scan-results")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                for f in found {
+                    let tag = if f.xbox { "XBOX " } else { "FTP  " };
+                    let text = format!("{tag} {:<15}  {}", f.ip, f.greeting);
+                    let color = if f.xbox {
+                        theme::p().bright
+                    } else {
+                        theme::p().mid
+                    };
+                    let host = f.ip.to_string();
+                    let chosen = form.host == host;
+                    if ui
+                        .selectable_label(
+                            chosen,
+                            RichText::new(text).color(color).font(small.clone()),
+                        )
+                        .clicked()
+                    {
+                        pick = Some(f.clone());
+                    }
+                }
+            });
+    }
+    if let Some(f) = pick {
+        form.host = f.ip.to_string();
+        form.port = f.port.to_string();
+        form.fatx = f.xbox;
+        if form.name.trim().is_empty() || form.name == "My Xbox" {
+            form.name = if f.xbox {
+                "My Xbox".into()
+            } else {
+                String::new()
+            };
+        }
+        if f.xbox && form.user.trim().is_empty() {
+            form.user = "xbox".into();
+            form.password = "xbox".into();
+        }
+    }
+    action
 }

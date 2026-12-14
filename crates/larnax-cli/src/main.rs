@@ -60,6 +60,12 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Look for FTP servers (such as softmodded Xboxes) on the local network.
+    /// Doesn't use Xbins.
+    Scan {
+        #[arg(long, default_value_t = 21)]
+        port: u16,
+    },
 }
 
 #[tokio::main]
@@ -72,6 +78,9 @@ async fn main() -> Result<()> {
         .with_target(false)
         .init();
 
+    if let Cmd::Scan { port } = &cli.cmd {
+        return scan(*port).await;
+    }
     if let Cmd::Login { reuse_after } = &cli.cmd {
         return login_test(cli.verbose, reuse_after).await;
     }
@@ -87,7 +96,7 @@ async fn main() -> Result<()> {
     tokio::spawn(print_events(events, cli.verbose, jobs_tx));
 
     let result = match cli.cmd {
-        Cmd::Login { .. } => unreachable!(),
+        Cmd::Login { .. } | Cmd::Scan { .. } => unreachable!(),
         Cmd::Ls { path } => ls(&engine, &path).await,
         Cmd::Get {
             remote,
@@ -463,4 +472,29 @@ fn job_path(job: &Job) -> String {
         Loc::Remote(_, p) => p.clone(),
         Loc::Local(p) => p.display().to_string(),
     }
+}
+
+async fn scan(port: u16) -> Result<()> {
+    use larnax_core::lan;
+    let locals = lan::local_addresses();
+    println!(
+        "scanning port {port} around {}",
+        locals
+            .iter()
+            .map(|ip| ip.to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let start = Instant::now();
+    let found = lan::scan(port).await.map_err(anyhow::Error::msg)?;
+    for f in &found {
+        let tag = if f.xbox { "XBOX" } else { "FTP " };
+        println!("{tag} {:<15} {}", f.ip, f.greeting);
+    }
+    println!(
+        "{} found in {:.1}s",
+        found.len(),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
 }

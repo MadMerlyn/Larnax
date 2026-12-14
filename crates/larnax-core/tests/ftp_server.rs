@@ -420,3 +420,86 @@ async fn queued_uploads_run_after_a_restart() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[tokio::test]
+async fn reads_xbe_titles_from_the_start_of_files() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/xbe-{}", fastrand::u32(..));
+    let dir = scratch("xbe");
+    // A 2 MB "XBE": the title in the headers, then filler, so reading the
+    // head has to stop a transfer part-way.
+    let mut data = larnax_core::xbe::sample("Halo 2", 0x4D53_0064);
+    data.resize(2_000_000, 0x5A);
+    let src = dir.join("default.xbe");
+    std::fs::write(&src, &data).unwrap();
+    let small = dir.join("small.xbe");
+    std::fs::write(&small, larnax_core::xbe::sample("Tiny", 1)).unwrap();
+
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    let stop = AtomicBool::new(false);
+    let remote = format!("{base}/HALO2/default.xbe");
+    s.upload(&src, &remote, &stop, |_, _| {}).await.unwrap();
+    let tiny = format!("{base}/tiny.xbe");
+    s.upload(&small, &tiny, &stop, |_, _| {}).await.unwrap();
+
+    let head = s
+        .read_head(&remote, larnax_core::xbe::HEAD_BYTES)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(head.len(), larnax_core::xbe::HEAD_BYTES);
+    assert_eq!(larnax_core::xbe::parse(&head).unwrap().title, "Halo 2");
+    // Shorter than asked for: the whole file.
+    let head = s.read_head(&tiny, 16 * 1024).await.unwrap().unwrap();
+    assert_eq!(head.len(), 0x1000);
+    assert!(
+        s.read_head(&format!("{base}/nope/default.xbe"), 1024)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // The session is still in step after the aborted transfer.
+    assert_eq!(s.list(&base).await.unwrap().len(), 2);
+    s.quit().await;
+
+    // Through the engine (the server's browse lane).
+    let (engine, _events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: dir.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![FtpServer {
+        id: "x".into(),
+        name: "x".into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx: true,
+    }]);
+    let at = Remote::Ftp("x".into());
+    for _ in 0..3 {
+        let head = engine
+            .read_head(at.clone(), &remote, larnax_core::xbe::HEAD_BYTES)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(larnax_core::xbe::parse(&head).unwrap().title, "Halo 2");
+    }
+    assert!(engine.read_head(Remote::Xbins, "/x.xbe", 16).await.is_err());
+    engine
+        .op(
+            at,
+            FsOp::Delete {
+                path: base,
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

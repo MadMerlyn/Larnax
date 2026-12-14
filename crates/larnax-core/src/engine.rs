@@ -43,6 +43,7 @@ pub type JobId = u64;
 pub type ServerId = String;
 type ListReply = oneshot::Sender<Result<Vec<Entry>, String>>;
 type OpReply = oneshot::Sender<Result<(), String>>;
+type HeadReply = oneshot::Sender<Result<Option<Vec<u8>>, String>>;
 
 /// Somewhere other than this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -240,6 +241,12 @@ enum Command {
         op: FsOp,
         reply: OpReply,
     },
+    ReadHead {
+        at: Remote,
+        path: String,
+        max: usize,
+        reply: HeadReply,
+    },
     Enqueue {
         src: Loc,
         is_dir: bool,
@@ -289,6 +296,25 @@ impl Engine {
     pub async fn op(&self, at: Remote, op: FsOp) -> Result<(), String> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Op { at, op, reply });
+        rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
+    }
+
+    /// Reads up to `max` bytes from the start of a file on an FTP server,
+    /// on its browse lane. `Ok(None)`: the server has no such file. Not for
+    /// Xbins, whose one connection is kept for listing and downloads.
+    pub async fn read_head(
+        &self,
+        at: Remote,
+        path: &str,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::ReadHead {
+            at,
+            path: path.to_string(),
+            max,
+            reply,
+        });
         rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
     }
 
@@ -365,8 +391,19 @@ impl LaneSlot {
 }
 
 enum Pending {
-    List { path: String, reply: ListReply },
-    Op { op: FsOp, reply: OpReply },
+    List {
+        path: String,
+        reply: ListReply,
+    },
+    Op {
+        op: FsOp,
+        reply: OpReply,
+    },
+    ReadHead {
+        path: String,
+        max: usize,
+        reply: HeadReply,
+    },
 }
 
 impl Pending {
@@ -376,6 +413,9 @@ impl Pending {
                 let _ = reply.send(Err(msg));
             }
             Pending::Op { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            Pending::ReadHead { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
         }
@@ -665,6 +705,19 @@ impl Scheduler {
                     self.pending.push_back((at, Pending::Op { op, reply }));
                 }
             }
+            Command::ReadHead {
+                at,
+                path,
+                max,
+                reply,
+            } => {
+                if at == Remote::Xbins {
+                    let _ = reply.send(Err("not read from Xbins".into()));
+                } else {
+                    self.pending
+                        .push_back((at, Pending::ReadHead { path, max, reply }));
+                }
+            }
             Command::Enqueue {
                 src,
                 is_dir,
@@ -895,6 +948,7 @@ impl Scheduler {
                 let _ = tx.send(match p {
                     Pending::List { path, reply } => Work::List { path, reply },
                     Pending::Op { op, reply } => Work::Op { op, reply },
+                    Pending::ReadHead { path, max, reply } => Work::ReadHead { path, max, reply },
                 });
                 continue;
             }
@@ -1428,6 +1482,11 @@ enum Work {
         op: FsOp,
         reply: OpReply,
     },
+    ReadHead {
+        path: String,
+        max: usize,
+        reply: HeadReply,
+    },
     Download {
         id: JobId,
         remote: String,
@@ -1459,6 +1518,10 @@ impl Work {
                 report(Report::BrowseDone { lane });
             }
             Work::Op { reply, .. } => {
+                let _ = reply.send(Err(msg));
+                report(Report::BrowseDone { lane });
+            }
+            Work::ReadHead { reply, .. } => {
                 let _ = reply.send(Err(msg));
                 report(Report::BrowseDone { lane });
             }
@@ -1689,6 +1752,13 @@ async fn run_work(
                 FsOp::Delete { path, is_dir: true } => session.delete_dir_all(path).await,
                 FsOp::Delete { path, .. } => session.delete_file(path).await,
             };
+            let gone = r.as_ref().is_err_and(lost);
+            let _ = reply.send(r.map_err(|e| e.to_string()));
+            report(Report::BrowseDone { lane });
+            gone
+        }
+        Work::ReadHead { path, max, reply } => {
+            let r = session.read_head(&path, max).await;
             let gone = r.as_ref().is_err_and(lost);
             let _ = reply.send(r.map_err(|e| e.to_string()));
             report(Report::BrowseDone { lane });
