@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[[bin]]
+name = "larnax"
+path = "src/main.rs"
+
 [dependencies]
 ab_glyph = "0.2.33"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }

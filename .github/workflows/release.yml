@@ -1,0 +1,166 @@
+# Builds Larnax for Windows, Linux and macOS.
+#
+# Push a tag like v0.1.0 (matching the version in Cargo.toml) and the builds
+# are attached to a DRAFT release, to check and publish by hand. Run it by
+# hand (Actions > Release > Run workflow) to build without releasing; the
+# files are then kept as the run's artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          # An older Ubuntu, so the build runs on older Linux systems too.
+          - name: linux-x64
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+          # One app for both Apple Silicon and Intel Macs.
+          - name: macos-universal
+            os: macos-latest
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      # The repository uses SHA-256 object IDs, so it's cloned with plain git
+      # rather than actions/checkout.
+      - name: Check out
+        shell: bash
+        run: |
+          git init --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match the version in Cargo.toml ($version)"
+            exit 1
+          fi
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev pkg-config
+
+      - name: Rust
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for t in ${{ matrix.targets }}; do rustup target add "$t"; done
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+
+      - name: Build
+        shell: bash
+        run: |
+          for t in ${{ matrix.targets }}; do
+            cargo build --release --locked -p larnax-gui -p larnax-cli --target "$t"
+          done
+
+      - name: Package
+        id: package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          name="Larnax-$VERSION-${{ matrix.name }}"
+          mkdir -p dist "stage/$name"
+          cp README.md LICENSE "stage/$name/"
+          case "${{ matrix.name }}" in
+            windows-x64)
+              cp target/x86_64-pc-windows-msvc/release/larnax.exe \
+                 target/x86_64-pc-windows-msvc/release/larnax-cli.exe "stage/$name/"
+              (cd stage && 7z a -tzip "../dist/$name.zip" "$name" > /dev/null)
+              ;;
+            linux-x64)
+              cp target/x86_64-unknown-linux-gnu/release/larnax \
+                 target/x86_64-unknown-linux-gnu/release/larnax-cli "stage/$name/"
+              tar -C stage -czf "dist/$name.tar.gz" "$name"
+              ;;
+            macos-universal)
+              app="stage/$name/Larnax.app"
+              mkdir -p "$app/Contents/MacOS"
+              lipo -create -output "$app/Contents/MacOS/larnax" \
+                target/aarch64-apple-darwin/release/larnax \
+                target/x86_64-apple-darwin/release/larnax
+              lipo -create -output "stage/$name/larnax-cli" \
+                target/aarch64-apple-darwin/release/larnax-cli \
+                target/x86_64-apple-darwin/release/larnax-cli
+              sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+              # Ad-hoc signature: required to run on Apple Silicon at all.
+              codesign --force --deep --sign - "$app"
+              (cd stage && ditto -c -k --keepParent "$name" "../dist/$name.zip")
+              ;;
+          esac
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Builds for Windows (x64), Linux (x64) and macOS (Apple Silicon and Intel).
+
+          These builds aren't signed. Windows may show a SmartScreen warning: choose
+          **More info**, then **Run anyway**. On macOS, right-click Larnax.app and choose
+          **Open** the first time.
+
+          RAR files are unpacked with 7-Zip or WinRAR if one is installed.
+          `SHA256SUMS.txt` lists each file's checksum.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Larnax $GITHUB_REF_NAME" \
+            --notes-file notes.md

@@ -19,6 +19,15 @@ archive. It is a small native app with no runtime to install.
 - A download queue that resumes interrupted transfers, runs several at once and retries with backoff
 - Windows, Linux and macOS builds
 
+## Download
+
+Builds for Windows, Linux and macOS are on the [Releases](https://github.com/MadMerlyn/Larnax/releases)
+page. They aren't signed yet: on Windows, SmartScreen may warn about an unknown publisher (choose
+**More info**, then **Run anyway**); on macOS, right-click Larnax.app and choose **Open** the first time.
+
+To make a release, set the version in `Cargo.toml`, then push a tag such as `v0.1.0`. GitHub
+Actions builds all three and attaches them to a draft release to check and publish.
+
 ## Building
 
 Requires [Rust](https://rustup.rs) (stable).
