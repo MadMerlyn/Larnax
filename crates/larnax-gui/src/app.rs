@@ -14,6 +14,7 @@ use larnax_core::engine::{
     Engine, EngineConfig, Event, FsOp, FtpServer, Job, JobId, JobState, LaneStatus, Loc, Remote,
     ServerId,
 };
+use larnax_core::fatx;
 use larnax_core::ftp::{self, Entry};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
@@ -78,6 +79,7 @@ struct ServerForm {
     port: String,
     user: String,
     password: String,
+    fatx: bool,
     error: Option<String>,
 }
 
@@ -90,6 +92,7 @@ impl ServerForm {
             port: "21".into(),
             user: String::new(),
             password: String::new(),
+            fatx: true,
             error: None,
         }
     }
@@ -102,6 +105,7 @@ impl ServerForm {
             port: s.port.to_string(),
             user: s.user.clone(),
             password: s.password.clone(),
+            fatx: s.fatx,
             error: None,
         }
     }
@@ -328,6 +332,18 @@ impl App {
                 .iter()
                 .map(|s| (s.id.clone(), s.name.clone()))
                 .collect(),
+        }
+    }
+
+    /// The name of the Xbox a pane shows, if it shows one.
+    fn pane_xbox(&self, pane: usize) -> Option<String> {
+        match &self.panes[pane].endpoint {
+            Endpoint::Ftp(id) => self
+                .servers
+                .iter()
+                .find(|s| &s.id == id && s.fatx)
+                .map(|s| s.name.clone()),
+            _ => None,
         }
     }
 
@@ -1015,6 +1031,7 @@ impl App {
             port,
             user: form.user.trim().to_string(),
             password: form.password.clone(),
+            fatx: form.fatx,
         };
         if self.offline {
             // Offline runs leave the keychain alone.
@@ -1381,6 +1398,9 @@ impl App {
         let mut actions: [Vec<PaneAction>; 2] = [Vec::new(), Vec::new()];
         let menu = self.menu();
         for i in 0..2 {
+            self.panes[i].fatx_target = self.pane_xbox(1 - i);
+        }
+        for i in 0..2 {
             let rect = Rect::from_min_size(
                 Pos2::new(area.left() + i as f32 * (w + gap), area.top()),
                 vec2(w, area.height()),
@@ -1494,7 +1514,7 @@ impl App {
                 .show_rows(ui, QUEUE_ROW_H, jobs.len(), |ui, range| {
                     for id in &jobs[range] {
                         if let Some(job) = self.jobs.get(id)
-                            && queue_row(ui, job, &self.route(job))
+                            && queue_row(ui, job, &self.route(job), renamed(job).as_deref())
                         {
                             cancel = Some(*id);
                         }
@@ -1665,6 +1685,18 @@ impl App {
         let mut done = false;
         let mut apply = false;
         let mut server_action = None;
+        // On an Xbox, new names must fit FATX; the dialog says why not.
+        let xbox = match &dialog {
+            Dialog::MkDir { pane, .. } | Dialog::Rename { pane, .. } => self.pane_xbox(*pane),
+            _ => None,
+        };
+        let fatx_note = |ui: &mut egui::Ui, name: &str| {
+            if xbox.is_some()
+                && let Some(why) = fatx::problem(name.trim())
+            {
+                ui.label(RichText::new(format!("⚠ {why}")).color(theme::AMBER));
+            }
+        };
         let frame = Frame::NONE
             .fill(theme::PANEL)
             .stroke(Stroke::new(1.0, theme::GREEN))
@@ -1683,6 +1715,7 @@ impl App {
                             r.request_focus();
                         }
                         apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        fatx_note(ui, name);
                         let (ok, cancel) = buttons(ui, "MAKE");
                         apply |= ok;
                         done |= cancel;
@@ -1695,6 +1728,7 @@ impl App {
                             r.request_focus();
                         }
                         apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                        fatx_note(ui, to);
                         let (ok, cancel) = buttons(ui, "RENAME");
                         apply |= ok;
                         done |= cancel;
@@ -1812,6 +1846,10 @@ impl App {
                                 field(ui, "USER", &mut form.user, "anonymous", false);
                                 field(ui, "PASSWORD", &mut form.password, "", true);
                             });
+                        ui.checkbox(
+                            &mut form.fatx,
+                            "Xbox (FATX): names copied here fit 42 characters",
+                        );
                         ui.label(
                             RichText::new(
                                 "A softmodded Xbox usually takes user xbox, password xbox. \
@@ -1914,9 +1952,19 @@ impl App {
 
     /// Carries out a dialog; false keeps it open (the name was bad).
     fn apply_dialog(&mut self, dialog: &Dialog) -> bool {
+        let xbox = match dialog {
+            Dialog::MkDir { pane, .. } | Dialog::Rename { pane, .. } => {
+                self.pane_xbox(*pane).is_some()
+            }
+            _ => false,
+        };
         let bad = |s: &str| {
             let s = s.trim();
-            s.is_empty() || s == "." || s == ".." || s.contains(['/', '\\'])
+            s.is_empty()
+                || s == "."
+                || s == ".."
+                || s.contains(['/', '\\'])
+                || (xbox && fatx::problem(s).is_some())
         };
         match dialog {
             Dialog::MkDir { pane, name } => {
@@ -2089,8 +2137,15 @@ impl QueueCounts {
     }
 }
 
+/// The name a job's copy gets, when it isn't the original (an Xbox needed
+/// a shorter or cleaner one).
+fn renamed(job: &Job) -> Option<String> {
+    let (from, to) = (job.src.name(), job.dst.name());
+    (from != to && job.dst.remote().is_some()).then(|| format!("  ⚠ FATX: saved as {to}"))
+}
+
 /// Draws one queue line; true if its cancel button was clicked.
-fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str) -> bool {
+fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), QUEUE_ROW_H), Sense::hover());
     let painter = ui.painter();
     let font = theme::font(13.0);
@@ -2175,13 +2230,22 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str) -> bool {
         fg,
     );
     let name = route.to_string();
-    painter.with_clip_rect(name_r).text(
+    let drawn = painter.with_clip_rect(name_r).text(
         Pos2::new(name_r.left(), cy),
         Align2::LEFT_CENTER,
         name,
         font.clone(),
         fg,
     );
+    if let Some(warn) = warn {
+        painter.with_clip_rect(name_r).text(
+            Pos2::new(drawn.right(), cy),
+            Align2::LEFT_CENTER,
+            warn,
+            font.clone(),
+            theme::AMBER,
+        );
+    }
     painter.rect_filled(bar_r, 0.0, theme::BG);
     painter.rect_stroke(
         bar_r,

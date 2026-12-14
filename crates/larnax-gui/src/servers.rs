@@ -76,6 +76,7 @@ mod tests {
             port: 21,
             user: "xbox".into(),
             password: "secret".into(),
+            fatx: true,
         };
         let json = serde_json::to_string(&s).unwrap();
         assert!(!json.contains("secret"));

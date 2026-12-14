@@ -38,6 +38,12 @@ keychain (Windows Credential Manager, macOS Keychain or the Secret Service on Li
 Larnax's own files. A copy from Xbins straight to an Xbox goes through a staging file on this
 computer, which is removed once the upload finishes.
 
+Servers marked **Xbox (FATX)** get names the Xbox file system can store: at most 42 characters,
+without `" * + , / : ; < > ? \ |` or non-ASCII letters. Long names are cut down keeping their
+extension, and names that would then clash get `~1`, `~2`. While an Xbox is open in the other
+pane, files that will be renamed show in amber with a ⚠; hover one to see its new name. The
+queue shows what each one is saved as.
+
 `cargo test` skips the tests that need an FTP server. To run them, point
 `LARNAX_TEST_FTP=host:port` at a server that accepts user `xbox`, password `xbox` and allows
 writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).

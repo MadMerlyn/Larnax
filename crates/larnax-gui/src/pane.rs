@@ -10,6 +10,7 @@ use eframe::egui::{
     TextEdit, UiBuilder, vec2,
 };
 use larnax_core::engine::{Remote, ServerId};
+use larnax_core::fatx;
 use larnax_core::ftp::{Entry, EntryKind};
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +94,9 @@ pub struct Pane {
     pub pending_select: Option<String>,
     pub focus_filter: bool,
     pub scroll_to_selected: bool,
+    /// The other pane is an Xbox: names it can't take as they are are
+    /// flagged here (the server's name, for the tooltip).
+    pub fatx_target: Option<String>,
     decode_start: f64,
     glitch_until: f64,
     /// Names deleted a moment ago, still falling away: (name, start time).
@@ -124,6 +128,7 @@ impl Pane {
             pending_select: None,
             focus_filter: false,
             scroll_to_selected: false,
+            fatx_target: None,
             decode_start: f64::NEG_INFINITY,
             glitch_until: f64::NEG_INFINITY,
             dying: Vec::new(),
@@ -589,6 +594,15 @@ impl Pane {
                 if resp.double_clicked() {
                     actions.push(PaneAction::Open(item));
                 }
+                if let (Some(target), Item::Row(i)) = (&self.fatx_target, item) {
+                    let name = &self.rows[i].name;
+                    if let Some(why) = fatx::problem(name) {
+                        resp.on_hover_text(format!(
+                            "{why}: becomes {} on {target}",
+                            fatx::name(name)
+                        ));
+                    }
+                }
                 self.paint_row(
                     ui,
                     rect,
@@ -645,11 +659,13 @@ impl Pane {
             }
         };
         let marked = matches!(item, Item::Row(i) if self.marked.contains(&self.rows[i].name));
+        let misfit = self.fatx_target.is_some()
+            && matches!(item, Item::Row(i) if fatx::problem(&self.rows[i].name).is_some());
         let (bg, fg) = if selected && active {
             (theme::XBOX, theme::BG)
         } else if selected {
             (theme::SEL_BG, theme::BRIGHT)
-        } else if marked {
+        } else if marked || misfit {
             (Color32::TRANSPARENT, theme::AMBER)
         } else if is_dir {
             (Color32::TRANSPARENT, theme::GREEN)
@@ -676,7 +692,13 @@ impl Pane {
         } else {
             name
         };
-        let prefix = if marked { "+" } else { " " };
+        let prefix = if marked {
+            "+"
+        } else if misfit {
+            "⚠"
+        } else {
+            " "
+        };
         painter
             .with_clip_rect(cols.name.expand2(vec2(14.0, 0.0)))
             .text(

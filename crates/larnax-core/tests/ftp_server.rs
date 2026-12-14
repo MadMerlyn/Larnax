@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use larnax_core::engine::{Engine, EngineConfig, Event, FsOp, FtpServer, JobState, Loc, Remote};
+use larnax_core::fatx;
 use larnax_core::ftp::{EntryKind, Outcome, Session};
 use tokio::sync::mpsc;
 
@@ -130,23 +131,26 @@ async fn engine_uploads_downloads_and_copies_between_servers() {
     write(&src.join("one.bin"), 70_000);
     write(&src.join("sub/two.bin"), 1_000);
     std::fs::create_dir_all(src.join("empty")).unwrap();
+    let long = "a_very_long_file_name_that_will_not_fit_on_fatx.bin";
+    write(&src.join("sub").join(long), 2_000);
 
     // Two saved servers pointing at the same place, so a server-to-server
-    // copy goes through staging.
-    let srv = |id: &str| FtpServer {
+    // copy goes through staging. The second one is treated as an Xbox.
+    let srv = |id: &str, fatx: bool| FtpServer {
         id: id.into(),
         name: id.into(),
         host: host.clone(),
         port,
         user: "xbox".into(),
         password: "xbox".into(),
+        fatx,
     };
     let (engine, mut events) = Engine::start(EngineConfig {
         queue_file: None,
         staging_dir: work.join("staging"),
         ..EngineConfig::default()
     });
-    engine.set_servers(vec![srv("a"), srv("b")]);
+    engine.set_servers(vec![srv("a", false), srv("b", true)]);
     let a = Remote::Ftp("a".into());
     let b = Remote::Ftp("b".into());
 
@@ -196,7 +200,15 @@ async fn engine_uploads_downloads_and_copies_between_servers() {
         Loc::Local(back.clone()),
     );
     assert_eq!(settle(&mut events).await, Vec::<String>::new());
-    assert_eq!(tree(&src), tree(&back.join("pack")));
+    // Everything came back, with the long name cut down to fit FATX.
+    let short = fatx::name(long);
+    assert_ne!(short, long);
+    let mut expected: Vec<_> = tree(&src)
+        .into_iter()
+        .map(|(p, d)| (p.replace(long, &short), d))
+        .collect();
+    expected.sort();
+    assert_eq!(expected, tree(&back.join("pack")));
     let staged: Vec<_> = std::fs::read_dir(work.join("staging"))
         .map(|r| r.collect())
         .unwrap_or_default();

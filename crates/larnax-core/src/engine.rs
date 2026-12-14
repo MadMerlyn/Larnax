@@ -18,7 +18,7 @@
 //! work at a time and report back; nothing is shared but channels and the
 //! per-transfer stop flags.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,6 +104,8 @@ pub struct FtpServer {
     pub user: String,
     #[serde(skip)]
     pub password: String,
+    /// An Xbox: names copied to it are made to fit FATX.
+    pub fatx: bool,
 }
 
 /// A change to files on an FTP server.
@@ -499,6 +501,26 @@ impl Scheduler {
         }
     }
 
+    /// Whether names copied to `at` must fit FATX.
+    fn is_fatx(&self, at: &Remote) -> bool {
+        match at {
+            Remote::Ftp(id) => self.servers.get(id).is_some_and(|s| s.fatx),
+            Remote::Xbins => false,
+        }
+    }
+
+    /// Where `name` goes inside the folder `dir`: on an Xbox, under a name
+    /// FATX can store that no sibling in `taken` has.
+    fn dst_child(&self, dir: &Loc, name: &str, taken: &mut HashSet<String>) -> Loc {
+        match dir {
+            Loc::Remote(at, path) if self.is_fatx(at) => Loc::Remote(
+                at.clone(),
+                ftp::join(path, &crate::fatx::unique_name(name, taken)),
+            ),
+            _ => dir.join(name),
+        }
+    }
+
     fn staging_path(&self, job: &Job) -> PathBuf {
         self.staging_dir
             .join(format!("{}-{}", job.id, safe_local_name(&job.src.name())))
@@ -590,7 +612,7 @@ impl Scheduler {
                 size,
                 dst_dir,
             } => {
-                let dst = dst_dir.join(&src.name());
+                let dst = self.dst_child(&dst_dir, &src.name(), &mut HashSet::new());
                 let duplicate = self
                     .jobs
                     .iter()
@@ -1069,6 +1091,7 @@ impl Scheduler {
                 if let Loc::Local(dir) = &parent.dst {
                     let _ = std::fs::create_dir_all(dir);
                 }
+                let mut taken = HashSet::new();
                 let children: Vec<Job> = entries
                     .into_iter()
                     .filter(|e| e.kind != EntryKind::Symlink)
@@ -1077,7 +1100,7 @@ impl Scheduler {
                             Loc::Local(p) => Loc::Local(p.join(&e.name)),
                             Loc::Remote(r, p) => Loc::Remote(r.clone(), ftp::join(p, &e.name)),
                         };
-                        let dst = parent.dst.join(&e.name);
+                        let dst = self.dst_child(&parent.dst, &e.name, &mut taken);
                         self.new_job(src, dst, e.kind == EntryKind::Dir, e.size)
                     })
                     .collect();

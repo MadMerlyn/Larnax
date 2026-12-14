@@ -2,6 +2,7 @@
 //! The GUI and the command-line tool are thin layers over this crate.
 
 pub mod engine;
+pub mod fatx;
 pub mod ftp;
 pub mod irc;
 
