@@ -31,6 +31,8 @@ pub struct Settings {
     pub extract: bool,
     /// Delete an archive once it's unpacked on this computer.
     pub delete_archives: bool,
+    /// Check downloads against checksum files next to them.
+    pub verify: bool,
     /// Show every IRC line in the log.
     pub raw_irc: bool,
     pub show_log: bool,
@@ -59,6 +61,7 @@ impl Default for Settings {
             sound: true,
             extract: true,
             delete_archives: false,
+            verify: true,
             raw_irc: false,
             show_log: false,
             panes: [

@@ -257,6 +257,7 @@ async fn print_events(
                         "active".to_string()
                     }
                     JobState::Waiting => "waiting".into(),
+                    JobState::Verifying { .. } => "checking checksum".into(),
                     JobState::Extracting { .. } => "unpacking".into(),
                     JobState::Retrying { attempt, error, .. } => {
                         format!("retry {attempt}: {error}")

@@ -7,12 +7,16 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+crc32fast = "1.5.6"
 directories = "6.0.0"
 fastrand = "2.5.0"
 if-addrs = "0.16.0"
+md-5 = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["bzip2", "deflate", "ppmd", "util"] }
+sha1 = "0.11.0"
+sha2 = "0.11.3"
 suppaftp = { version = "13.1.0", features = ["tokio"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["net", "io-util", "time", "macros", "rt", "sync", "fs"] }

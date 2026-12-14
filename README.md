@@ -26,6 +26,7 @@ lists what to try and how to report problems.
 - Automatic Xbins login through EFnet `#xbins` (no IRC client needed)
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
 - Finds Xboxes on your network, and shows programs' real titles from their XBE files
+- Checks downloads against .sfv, .md5 and .sha files
 - A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
@@ -77,6 +78,14 @@ never from Xbins. The filter matches titles as well as names.
 Three looks, chosen in Setup: **Dark** (phosphor green on black), **Paper** (green ink on
 off-white) and **LCD** (dark ink on a handheld-style grey-green screen), or **System**, which
 follows Windows' light/dark setting using the light theme you last picked.
+
+Downloads are checked against checksum files next to them (Setup → Checksums; on by default):
+`.sfv` (CRC32), `.md5`, `.sha1`, `.sha256` and lists such as `MD5SUMS`, in the file's folder or
+the one above. When a folder is copied, its checksum files come first. A file that doesn't match
+is downloaded once more; if it still doesn't match, it's kept but marked FAILED. A checksum file
+fetched later checks the files it lists that are already here. Checked files show ✓ in the queue
+(hover for which list was used). Nothing is checked when a server-to-server copy only passes
+through this computer.
 
 Downloaded zip, 7z and rar files are unpacked (Setup → Archives; on by default). An archive
 unpacks next to itself into a folder named after it, or, if everything in it sits in one

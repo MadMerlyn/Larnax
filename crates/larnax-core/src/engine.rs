@@ -128,6 +128,11 @@ pub enum JobState {
         #[serde(default)]
         upload: bool,
     },
+    /// Checking a download against a checksum file next to it.
+    Verifying {
+        done: u64,
+        total: u64,
+    },
     /// Unpacking a downloaded archive.
     Extracting {
         done: u64,
@@ -147,6 +152,19 @@ impl JobState {
     pub fn is_finished(&self) -> bool {
         matches!(self, JobState::Done(_) | JobState::Cancelled)
     }
+}
+
+/// Whether a download has been checked against a checksum file.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Check {
+    #[default]
+    NotYet,
+    /// No checksum file next to it lists it.
+    Unlisted,
+    /// Matched: how, e.g. "CRC32 from game.sfv".
+    Passed(String),
+    /// Didn't match, even after downloading it again.
+    Failed(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -173,6 +191,11 @@ pub struct Job {
     /// everything in it has been sent on.
     #[serde(default)]
     pub cleanup: Option<PathBuf>,
+    #[serde(default)]
+    pub check: Check,
+    /// Checksum mismatches so far (one more download is tried after the first).
+    #[serde(default)]
+    pub bad_checks: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +235,8 @@ pub struct EngineConfig {
     pub extract: bool,
     /// After unpacking a download on this computer, delete the archive.
     pub delete_archives: bool,
+    /// Check downloads against checksum files (.sfv, .md5, ...) next to them.
+    pub verify: bool,
     /// The saved FTP servers, known from the start so queued jobs that use
     /// them can run straight away.
     pub servers: Vec<FtpServer>,
@@ -225,6 +250,7 @@ impl Default for EngineConfig {
             staging_dir: crate::cache_dir().join("staging"),
             extract: true,
             delete_archives: false,
+            verify: true,
             servers: Vec::new(),
         }
     }
@@ -262,6 +288,7 @@ enum Command {
         extract: bool,
         delete_archives: bool,
     },
+    SetVerify(bool),
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -351,6 +378,11 @@ impl Engine {
             extract,
             delete_archives,
         });
+    }
+
+    /// Whether to check downloads against checksum files next to them.
+    pub fn set_verify(&self, verify: bool) {
+        self.send(Command::SetVerify(verify));
     }
 
     /// Stops everything, saving the queue. Unfinished downloads resume next time.
@@ -443,6 +475,7 @@ enum Step {
         at: Remote,
         path: String,
     },
+    Verify(PathBuf),
     Extract(PathBuf),
     /// Nothing left to do but say so.
     Finish,
@@ -456,7 +489,11 @@ impl Step {
             | Step::Upload { at, .. }
             | Step::ExpandRemote { at, .. }
             | Step::Mkdir { at, .. } => Some(at),
-            Step::ExpandLocal(_) | Step::Extract(_) | Step::Finish | Step::Impossible(_) => None,
+            Step::ExpandLocal(_)
+            | Step::Verify(_)
+            | Step::Extract(_)
+            | Step::Finish
+            | Step::Impossible(_) => None,
         }
     }
 }
@@ -476,7 +513,11 @@ struct Scheduler {
     staging_dir: PathBuf,
     extract: bool,
     delete_archives: bool,
+    verify: bool,
 }
+
+/// Checks run at once (each hashes a whole file).
+const MAX_VERIFYING: usize = 2;
 
 impl Scheduler {
     fn new(
@@ -509,6 +550,7 @@ impl Scheduler {
             staging_dir: config.staging_dir,
             extract: config.extract,
             delete_archives: config.delete_archives,
+            verify: config.verify,
         };
         (s, reports_rx)
     }
@@ -574,6 +616,8 @@ impl Scheduler {
             expanded: false,
             extracted: false,
             cleanup: None,
+            check: Check::NotYet,
+            bad_checks: 0,
         }
     }
 
@@ -608,6 +652,16 @@ impl Scheduler {
     }
 
     /// Whether this file job should be unpacked once it's here.
+    /// A download to this computer not yet checked against checksum files.
+    fn wants_verify(&self, job: &Job) -> bool {
+        self.verify
+            && !job.is_dir
+            && job.check == Check::NotYet
+            && job.src.remote().is_some()
+            && matches!(job.dst, Loc::Local(_))
+            && !crate::checksum::is_checksum_file(&job.src.name())
+    }
+
     fn wants_extract(&self, job: &Job) -> bool {
         self.extract
             && !job.is_dir
@@ -643,6 +697,8 @@ impl Scheduler {
                         remote: remote.clone(),
                         local: local.clone(),
                     }
+                } else if self.wants_verify(job) {
+                    Step::Verify(local.clone())
                 } else if self.wants_extract(job) {
                     Step::Extract(local.clone())
                 } else {
@@ -753,6 +809,11 @@ impl Scheduler {
             Command::RetryFailed => {
                 for i in 0..self.jobs.len() {
                     if matches!(self.jobs[i].state, JobState::Failed(_)) {
+                        if matches!(self.jobs[i].check, Check::Failed(_)) {
+                            // Fetch it afresh and check again.
+                            self.forget_download(i);
+                            self.jobs[i].bad_checks = 0;
+                        }
                         self.jobs[i].state = JobState::Waiting;
                         self.jobs[i].attempts = 0;
                         self.emit_job(i);
@@ -796,6 +857,7 @@ impl Scheduler {
                 self.extract = extract;
                 self.delete_archives = delete_archives;
             }
+            Command::SetVerify(verify) => self.verify = verify,
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
         self.dispatch();
@@ -1008,7 +1070,11 @@ impl Scheduler {
                     self.lanes[idx].busy = Some(Busy::Other);
                     Work::Mkdir { id, remote: path }
                 }
-                Step::ExpandLocal(_) | Step::Extract(_) | Step::Finish | Step::Impossible(_) => {
+                Step::ExpandLocal(_)
+                | Step::Verify(_)
+                | Step::Extract(_)
+                | Step::Finish
+                | Step::Impossible(_) => {
                     unreachable!("no lane")
                 }
             };
@@ -1038,6 +1104,16 @@ impl Scheduler {
                     Step::ExpandLocal(dir) => {
                         let result = read_local_dir(&dir);
                         self.expanded(i, result);
+                    }
+                    Step::Verify(file) => {
+                        let running = self
+                            .jobs
+                            .iter()
+                            .filter(|j| matches!(j.state, JobState::Verifying { .. }))
+                            .count();
+                        if running < MAX_VERIFYING {
+                            self.start_verify(i, file);
+                        }
                     }
                     Step::Extract(archive) => self.start_extract(i, archive),
                     Step::Finish => {
@@ -1095,12 +1171,13 @@ impl Scheduler {
                 }
                 match result {
                     Ok(Outcome::Complete(bytes)) => {
-                        let wants_extract = self.wants_extract(&self.jobs[i]);
+                        let more =
+                            self.wants_extract(&self.jobs[i]) || self.wants_verify(&self.jobs[i]);
                         let job = &mut self.jobs[i];
                         let two_step = job.src.remote().is_some() && job.dst.remote().is_some();
                         let fetched = job.src.remote().is_some() && !job.staged;
                         job.attempts = 0;
-                        if fetched && (two_step || wants_extract) {
+                        if fetched && (two_step || more) {
                             // Here; now unpack it, or send it on.
                             job.staged = true;
                             job.state = JobState::Waiting;
@@ -1113,6 +1190,13 @@ impl Scheduler {
                             }
                         }
                         self.emit_job(i);
+                        if fetched
+                            && let Loc::Local(list) = &self.jobs[i].dst
+                            && crate::checksum::is_checksum_file(&self.jobs[i].src.name())
+                        {
+                            let list = list.clone();
+                            self.recheck_near(&list);
+                        }
                     }
                     // Paused, preempted for browsing, or the lane is retiring.
                     Ok(Outcome::Stopped) => {
@@ -1141,6 +1225,19 @@ impl Scheduler {
             Report::Extracted { id, result } => {
                 if let Some(i) = self.find(id) {
                     self.extracted(i, result);
+                }
+            }
+            Report::VerifyProgress { id, done, total } => {
+                if let Some(i) = self.find(id)
+                    && matches!(self.jobs[i].state, JobState::Verifying { .. })
+                {
+                    self.jobs[i].state = JobState::Verifying { done, total };
+                    let _ = self.events.send(Event::Job(self.jobs[i].clone()));
+                }
+            }
+            Report::Verified { id, result } => {
+                if let Some(i) = self.find(id) {
+                    self.verified(i, result);
                 }
             }
             Report::Made { lane, id, result } => {
@@ -1234,6 +1331,119 @@ impl Scheduler {
         }
     }
 
+    fn start_verify(&mut self, i: usize, file: PathBuf) {
+        let id = self.jobs[i].id;
+        let src_name = self.jobs[i].src.name();
+        self.jobs[i].state = JobState::Verifying { done: 0, total: 0 };
+        self.emit_job(i);
+        let reports = self.reports_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut last = Instant::now() - PROGRESS_EVERY;
+            // Also look for it under the name it had on the server.
+            let local_name = file.file_name().map(|n| n.to_string_lossy().into_owned());
+            let also = (local_name.as_deref() != Some(src_name.as_str())).then_some(src_name);
+            let result = crate::checksum::verify(&file, also.as_deref(), |done, total| {
+                if last.elapsed() >= PROGRESS_EVERY {
+                    last = Instant::now();
+                    let _ = reports.send(Report::VerifyProgress { id, done, total });
+                }
+            })
+            .map_err(|e| e.to_string());
+            let _ = reports.send(Report::Verified { id, result });
+        });
+    }
+
+    /// Throws a download away so it's fetched again.
+    fn forget_download(&mut self, i: usize) {
+        if let Loc::Local(p) = &self.jobs[i].dst {
+            let _ = std::fs::remove_file(p);
+            let _ = std::fs::remove_file(ftp::part_path(p));
+        }
+        let job = &mut self.jobs[i];
+        job.staged = false;
+        job.check = Check::NotYet;
+    }
+
+    /// A check finished.
+    fn verified(&mut self, i: usize, result: Result<crate::checksum::Verdict, String>) {
+        use crate::checksum::Verdict as V;
+        if self.jobs[i].state == JobState::Cancelled {
+            return;
+        }
+        let name = self.jobs[i].src.name();
+        let list_name = |p: &Path| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        match result {
+            Ok(V::Unlisted) => {
+                self.jobs[i].check = Check::Unlisted;
+                self.jobs[i].state = JobState::Waiting;
+            }
+            Ok(V::Match(e)) => {
+                self.jobs[i].check =
+                    Check::Passed(format!("{} from {}", e.algo.label(), list_name(&e.list)));
+                self.jobs[i].state = JobState::Waiting;
+            }
+            Ok(V::Mismatch { expected, got }) => {
+                let msg = format!(
+                    "{} doesn't match {} (expected {}, got {got})",
+                    expected.algo.label(),
+                    list_name(&expected.list),
+                    expected.hash,
+                );
+                self.jobs[i].bad_checks += 1;
+                if self.jobs[i].bad_checks < 2 {
+                    self.emit(Event::Notice(format!(
+                        "{name}: {msg}; downloading it again"
+                    )));
+                    self.forget_download(i);
+                    // Not a network problem: no need to wait before trying again.
+                    let job = &mut self.jobs[i];
+                    job.attempts += 1;
+                    job.state = JobState::Retrying {
+                        attempt: job.attempts,
+                        error: format!("checksum: {msg}"),
+                        retry_at: SystemTime::now(),
+                    };
+                    self.emit_job(i);
+                    return;
+                }
+                self.emit(Event::Notice(format!(
+                    "{name}: {msg} again; kept, but it may be damaged"
+                )));
+                self.jobs[i].check = Check::Failed(msg.clone());
+                self.jobs[i].state = JobState::Failed(format!("checksum: {msg}"));
+            }
+            // Couldn't read the file: "retry failed" checks again.
+            Err(e) => self.jobs[i].state = JobState::Failed(format!("checksum: {e}")),
+        }
+        self.emit_job(i);
+    }
+
+    /// A checksum file arrived: downloads near it that found nothing to
+    /// check against are checked again (they may be listed in it).
+    fn recheck_near(&mut self, list: &Path) {
+        let Some(dir) = list.parent() else { return };
+        for i in 0..self.jobs.len() {
+            let job = &self.jobs[i];
+            let near = matches!(&job.dst, Loc::Local(p)
+                if p.parent() == Some(dir) || p.parent().and_then(Path::parent) == Some(dir));
+            let exists = matches!(&job.dst, Loc::Local(p) if p.is_file());
+            if near
+                && exists
+                && job.check == Check::Unlisted
+                && matches!(job.state, JobState::Done(_))
+            {
+                let job = &mut self.jobs[i];
+                job.check = Check::NotYet;
+                job.state = JobState::Waiting;
+                self.emit_job(i);
+            }
+        }
+    }
+
     fn start_extract(&mut self, i: usize, archive: PathBuf) {
         let id = self.jobs[i].id;
         self.jobs[i].state = JobState::Extracting { done: 0, total: 0 };
@@ -1279,6 +1489,12 @@ impl Scheduler {
                     let _ = std::fs::create_dir_all(dir);
                 }
                 let mut taken = HashSet::new();
+                // Checksum lists first, so the files they list can be
+                // checked as soon as they arrive.
+                let mut entries = entries;
+                entries.sort_by_key(|e| {
+                    !(e.kind == EntryKind::File && crate::checksum::is_checksum_file(&e.name))
+                });
                 let children: Vec<Job> = entries
                     .into_iter()
                     .filter(|e| e.kind != EntryKind::Symlink)
@@ -1449,7 +1665,10 @@ fn load_queue(path: &Path) -> Vec<Job> {
     for job in &mut jobs {
         if matches!(
             job.state,
-            JobState::Active { .. } | JobState::Retrying { .. } | JobState::Extracting { .. }
+            JobState::Active { .. }
+                | JobState::Retrying { .. }
+                | JobState::Verifying { .. }
+                | JobState::Extracting { .. }
         ) {
             job.state = JobState::Waiting;
         }
@@ -1582,6 +1801,15 @@ enum Report {
         id: JobId,
         done: u64,
         total: u64,
+    },
+    VerifyProgress {
+        id: JobId,
+        done: u64,
+        total: u64,
+    },
+    Verified {
+        id: JobId,
+        result: Result<crate::checksum::Verdict, String>,
     },
     Extracted {
         id: JobId,
@@ -1907,6 +2135,8 @@ mod tests {
             expanded: false,
             extracted: false,
             cleanup: None,
+            check: Check::NotYet,
+            bad_checks: 0,
         }
     }
 
@@ -1959,13 +2189,15 @@ mod tests {
                 ..
             }
         ));
-        // To this computer: fetch, unpack, finish.
+        // To this computer: fetch, check, unpack, finish.
         let mut d = job(
             Loc::Remote(Remote::Xbins, "/a.zip".into()),
             local.clone(),
             false,
         );
         d.staged = true;
+        assert!(matches!(s.step(&d), Step::Verify(p) if p == Path::new("a.zip")));
+        d.check = Check::Unlisted;
         assert!(matches!(s.step(&d), Step::Extract(p) if p == Path::new("a.zip")));
         d.extracted = true;
         assert!(matches!(s.step(&d), Step::Finish));

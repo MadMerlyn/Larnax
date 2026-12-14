@@ -1,10 +1,10 @@
-# Larnax 0.2.0 test checklist
+# Larnax 0.2.1 test checklist
 
 ## Before you start
 
 Work through the sections that apply to you and tick each item that works; anything that doesn't gets a report (template at the end). Every item is worth testing at least once, but the Xbox and Xbins sections matter most.
 
-- Download Larnax 0.2.0 (or later) for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
+- Download Larnax 0.2.1 (or later) for your system from the [Releases page](https://github.com/MadMerlyn/Larnax/releases).
 - Have ready: a modded Xbox on the same network with its FTP server running (XBMC, UnleashX, Evox or similar), its IP address, and its FTP user and password (often `xbox` / `xbox`).
 - Optional for the archive tests: 7-Zip installed (needed for .rar files).
 - Note your system (Windows / macOS / Linux and version) and your Xbox's dashboard and FTP server; every report needs them.
@@ -69,6 +69,17 @@ This is the part least tested so far, so please be thorough. Back up anything im
 - [ ] Browsing into another folder while titles are still filling in isn't held up.
 - [ ] The same on your PC: a local folder of Xbox apps shows titles too.
 
+## Checksums
+
+On by default: Setup (F9) → Checksums. Many Xbins folders have no checksum files; any folder with an .sfv, .md5 or .sha file will do.
+
+- [ ] Copy a folder that has an .sfv (or .md5) file to your PC: the queue shows CHECK after each listed file downloads, then DONE with ✓ and the method (hover for the list's name).
+- [ ] Files the list doesn't mention finish as plain DONE, without ✓.
+- [ ] Edit a hash in a local copy of the list, then copy that file again into the same folder: the queue shows RETRY ("checksum: … doesn't match"), it downloads once more, then FAILED. The file is kept, and RETRY FAILED downloads it again.
+- [ ] Copy a single file first, then its .sfv on its own: the file is checked when the .sfv arrives.
+- [ ] With the setting off, nothing shows CHECK.
+- [ ] A large file (an ISO) checks without freezing the window, and the progress bar moves.
+
 ## Unpacking archives
 
 On by default: Setup (F9) → Archives.
@@ -104,6 +115,6 @@ One report per problem, copied from this template. Screenshots of the window and
 **How often:** every time / sometimes / once
 **System:** Windows 11 / macOS 15 / Ubuntu 24.04 …
 **Xbox:** dashboard and FTP server (e.g. XBMC4Gamers, UnleashX)
-**Larnax version:** 0.2.0 (shown top left)
+**Larnax version:** 0.2.1 (shown top left)
 **Log / screenshots:**
 ```

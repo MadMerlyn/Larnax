@@ -13,8 +13,8 @@ use eframe::egui::{
     Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, vec2,
 };
 use larnax_core::engine::{
-    Engine, EngineConfig, Event, FsOp, FtpServer, Job, JobId, JobState, LaneStatus, Loc, Remote,
-    ServerId,
+    Check, Engine, EngineConfig, Event, FsOp, FtpServer, Job, JobId, JobState, LaneStatus, Loc,
+    Remote, ServerId,
 };
 use larnax_core::fatx;
 use larnax_core::ftp::{self, Entry};
@@ -259,6 +259,7 @@ impl App {
                 handshake: HandshakeOptions::default(),
                 extract: settings.extract,
                 delete_archives: settings.delete_archives,
+                verify: settings.verify,
                 servers: servers.clone(),
                 ..EngineConfig::default()
             };
@@ -1513,7 +1514,9 @@ impl App {
             .filter(|j| {
                 matches!(
                     j.state,
-                    JobState::Active { .. } | JobState::Extracting { .. }
+                    JobState::Active { .. }
+                        | JobState::Verifying { .. }
+                        | JobState::Extracting { .. }
                 )
             })
             .count();
@@ -2035,6 +2038,17 @@ impl App {
                             self.engine
                                 .set_extract(self.settings.extract, self.settings.delete_archives);
                         }
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("CHECKSUMS").color(theme::p().dim));
+                        if ui
+                            .checkbox(
+                                &mut self.settings.verify,
+                                "Check downloads against .sfv, .md5 and .sha files next to them",
+                            )
+                            .changed()
+                        {
+                            self.engine.set_verify(self.settings.verify);
+                        }
                         let rar = match &self.rar_tool {
                             Some(t) => format!("RAR files open with {}", t.display()),
                             None => "RAR files need 7-Zip or WinRAR installed".to_string(),
@@ -2390,7 +2404,9 @@ impl QueueCounts {
         let mut c = Self::default();
         for j in jobs {
             match j.state {
-                JobState::Active { .. } | JobState::Extracting { .. } => c.active += 1,
+                JobState::Active { .. }
+                | JobState::Verifying { .. }
+                | JobState::Extracting { .. } => c.active += 1,
                 JobState::Waiting => c.waiting += 1,
                 JobState::Retrying { .. } => c.retrying += 1,
                 JobState::Failed(_) => c.failed += 1,
@@ -2417,11 +2433,22 @@ fn renamed(job: &Job) -> Option<String> {
 
 /// Draws one queue line; true if its cancel button was clicked.
 fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> bool {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), QUEUE_ROW_H), Sense::hover());
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), QUEUE_ROW_H), Sense::hover());
+    match &job.check {
+        Check::Passed(how) => {
+            resp.on_hover_text(format!("Checked: {how}"));
+        }
+        Check::Failed(why) => {
+            resp.on_hover_text(format!("Checksum: {why}"));
+        }
+        Check::NotYet | Check::Unlisted => {}
+    }
     let painter = ui.painter();
     let font = theme::font(13.0);
     let (label, fg, bar) = match &job.state {
         JobState::Active { .. } => ("ACTIVE", theme::p().green, theme::p().green),
+        JobState::Verifying { .. } => ("CHECK", theme::p().bright, theme::p().bright),
         JobState::Extracting { .. } => ("UNPACK", theme::p().bright, theme::p().bright),
         JobState::Waiting => ("WAIT", theme::p().green, theme::p().green),
         JobState::Retrying { .. } => ("RETRY", theme::p().amber, theme::p().amber),
@@ -2431,6 +2458,14 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     };
     let (pct, info) = match &job.state {
         JobState::Active { .. } if job.is_dir => (0.0, "listing folder".to_string()),
+        JobState::Verifying { done, total } => {
+            let pct = if *total > 0 {
+                *done as f32 / *total as f32
+            } else {
+                0.0
+            };
+            (pct, "checking checksum".to_string())
+        }
         JobState::Extracting { done, total } => {
             let pct = if *total > 0 {
                 *done as f32 / *total as f32
@@ -2486,7 +2521,15 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
         }
         JobState::Failed(e) => (0.0, e.clone()),
         JobState::Done(_) if job.is_dir => (1.0, "folder queued".into()),
-        JobState::Done(bytes) => (1.0, format!("done {}", theme::size(*bytes))),
+        JobState::Done(bytes) => {
+            let check = match &job.check {
+                Check::Passed(how) => {
+                    format!(" ✓ {}", how.split(' ').next().unwrap_or_default())
+                }
+                _ => String::new(),
+            };
+            (1.0, format!("done {}{check}", theme::size(*bytes)))
+        }
         JobState::Cancelled => (0.0, "cancelled".into()),
     };
 

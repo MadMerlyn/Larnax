@@ -503,3 +503,168 @@ async fn reads_xbe_titles_from_the_start_of_files() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn downloads_are_checked_against_checksum_files() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/sums-{}", fastrand::u32(..));
+    let work = scratch("sums");
+    let src = work.join("src");
+    write(&src.join("good.bin"), 50_000);
+    write(&src.join("bad.bin"), 50_000);
+    write(&src.join("plain.bin"), 10);
+    let crc = |p: &Path| {
+        larnax_core::checksum::hash_file(p, larnax_core::checksum::Algo::Crc32, |_, _| {}).unwrap()
+    };
+    // "zz" sorts after the files: the engine must fetch it first anyway.
+    std::fs::write(
+        src.join("zz.sfv"),
+        format!(
+            "good.bin {}\r\nbad.bin 00000000\r\n",
+            crc(&src.join("good.bin"))
+        ),
+    )
+    .unwrap();
+
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    let stop = AtomicBool::new(false);
+    for name in ["good.bin", "bad.bin", "plain.bin", "zz.sfv"] {
+        s.upload(
+            &src.join(name),
+            &format!("{base}/pack/{name}"),
+            &stop,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+    }
+    s.quit().await;
+
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: work.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![FtpServer {
+        id: "a".into(),
+        name: "a".into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx: false,
+    }]);
+    let at = Remote::Ftp("a".into());
+    let out = work.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    engine.enqueue(
+        Loc::Remote(at.clone(), format!("{base}/pack")),
+        true,
+        0,
+        Loc::Local(out.clone()),
+    );
+
+    // Watch every job to the end, noting how each was checked.
+    let mut checks = std::collections::HashMap::new();
+    let mut states = std::collections::HashMap::new();
+    let mut downloads_of_bad = 0;
+    loop {
+        let e = tokio::time::timeout(Duration::from_secs(30), events.recv())
+            .await
+            .expect("engine went quiet")
+            .expect("engine stopped");
+        let Event::Job(j) = e else { continue };
+        let name = j.src.name();
+        if name == "bad.bin"
+            && matches!(j.state, JobState::Active { .. })
+            && states
+                .get(&name)
+                .is_none_or(|s| !matches!(s, JobState::Active { .. }))
+        {
+            downloads_of_bad += 1;
+        }
+        checks.insert(name.clone(), j.check.clone());
+        states.insert(name, j.state.clone());
+        if states.len() == 5
+            && states
+                .values()
+                .all(|s| s.is_finished() || matches!(s, JobState::Failed(_)))
+        {
+            break;
+        }
+    }
+    use larnax_core::engine::Check;
+    assert!(matches!(&checks["good.bin"], Check::Passed(how) if how == "CRC32 from zz.sfv"));
+    assert_eq!(checks["plain.bin"], Check::Unlisted);
+    assert!(matches!(states["good.bin"], JobState::Done(_)));
+    assert!(
+        matches!(&checks["bad.bin"], Check::Failed(_)),
+        "{:?}",
+        checks["bad.bin"]
+    );
+    assert!(matches!(&states["bad.bin"], JobState::Failed(e) if e.starts_with("checksum")));
+    assert_eq!(downloads_of_bad, 2, "a mismatch is downloaded once more");
+    // Kept, in case it's wanted anyway.
+    assert!(out.join("pack/bad.bin").is_file());
+
+    // A list fetched after the file it lists: the file is checked then.
+    let md5 = larnax_core::checksum::hash_file(
+        &src.join("plain.bin"),
+        larnax_core::checksum::Algo::Md5,
+        |_, _| {},
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("late.md5"),
+        format!(
+            "{md5} *plain.bin
+"
+        ),
+    )
+    .unwrap();
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    s.upload(
+        &src.join("late.md5"),
+        &format!("{base}/late.md5"),
+        &stop,
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    s.quit().await;
+    engine.enqueue(
+        Loc::Remote(at.clone(), format!("{base}/late.md5")),
+        false,
+        0,
+        Loc::Local(out.join("pack")),
+    );
+    let rechecked = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            if let Some(Event::Job(j)) = events.recv().await
+                && j.src.name() == "plain.bin"
+                && let Check::Passed(how) = &j.check
+            {
+                return how.clone();
+            }
+        }
+    })
+    .await
+    .expect("plain.bin wasn't checked again");
+    assert_eq!(rechecked, "MD5 from late.md5");
+
+    engine
+        .op(
+            at,
+            FsOp::Delete {
+                path: base,
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}
