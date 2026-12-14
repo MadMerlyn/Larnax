@@ -24,6 +24,10 @@ pub struct Settings {
     pub motion: Motion,
     /// The dial-in sound on the connect screen.
     pub sound: bool,
+    /// Unpack downloaded archives.
+    pub extract: bool,
+    /// Delete an archive once it's unpacked on this computer.
+    pub delete_archives: bool,
     /// Xbins connections, 1 to 3. Each one is a separate login from the bot.
     pub lanes: usize,
     /// Show every IRC line in the log.
@@ -50,6 +54,8 @@ impl Default for Settings {
         Self {
             motion: Motion::Full,
             sound: true,
+            extract: true,
+            delete_archives: false,
             lanes: 1,
             raw_irc: false,
             show_log: false,

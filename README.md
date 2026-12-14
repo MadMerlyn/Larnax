@@ -44,6 +44,13 @@ extension, and names that would then clash get `~1`, `~2`. While an Xbox is open
 pane, files that will be renamed show in amber with a ⚠; hover one to see its new name. The
 queue shows what each one is saved as.
 
+Downloaded zip, 7z and rar files are unpacked (Setup → Archives; on by default). An archive
+unpacks next to itself into a folder named after it, or, if everything in it sits in one
+top-level folder, into that folder. The archive is kept unless you choose to delete it. An
+archive copied from a server to an Xbox is unpacked on the way and its folder is sent instead.
+Zip and 7z are built in; RAR files are opened with 7-Zip or WinRAR if one is installed (the
+UnRAR source can't be included in a GPL program).
+
 `cargo test` skips the tests that need an FTP server. To run them, point
 `LARNAX_TEST_FTP=host:port` at a server that accepts user `xbox`, password `xbox` and allows
 writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).

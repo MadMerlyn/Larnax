@@ -128,6 +128,11 @@ pub enum JobState {
         #[serde(default)]
         upload: bool,
     },
+    /// Unpacking a downloaded archive.
+    Extracting {
+        done: u64,
+        total: u64,
+    },
     Retrying {
         attempt: u32,
         error: String,
@@ -161,6 +166,13 @@ pub struct Job {
     /// Folder: its contents have been queued.
     #[serde(default)]
     pub expanded: bool,
+    /// Archive: unpacked (or found impossible to unpack), so not tried again.
+    #[serde(default)]
+    pub extracted: bool,
+    /// A folder unpacked into the staging area for this job; removed once
+    /// everything in it has been sent on.
+    #[serde(default)]
+    pub cleanup: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -186,6 +198,8 @@ pub enum Event {
         event: IrcEvent,
     },
     Paused(bool),
+    /// Something worth telling the user that isn't a job's state.
+    Notice(String),
 }
 
 pub struct EngineConfig {
@@ -196,6 +210,10 @@ pub struct EngineConfig {
     pub queue_file: Option<PathBuf>,
     /// Where server-to-server transfers wait between download and upload.
     pub staging_dir: PathBuf,
+    /// Unpack downloaded archives (zip, 7z, rar).
+    pub extract: bool,
+    /// After unpacking a download on this computer, delete the archive.
+    pub delete_archives: bool,
 }
 
 impl Default for EngineConfig {
@@ -205,6 +223,8 @@ impl Default for EngineConfig {
             handshake: HandshakeOptions::default(),
             queue_file: crate::config_dir().map(|d| d.join("queue.json")),
             staging_dir: crate::cache_dir().join("staging"),
+            extract: true,
+            delete_archives: false,
         }
     }
 }
@@ -232,6 +252,10 @@ enum Command {
     SetPaused(bool),
     SetLanes(usize),
     SetServers(Vec<FtpServer>),
+    SetExtract {
+        extract: bool,
+        delete_archives: bool,
+    },
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -297,6 +321,14 @@ impl Engine {
     /// The FTP servers jobs and browsing may use, with their passwords.
     pub fn set_servers(&self, servers: Vec<FtpServer>) {
         self.send(Command::SetServers(servers));
+    }
+
+    /// Whether to unpack downloaded archives, and delete them afterwards.
+    pub fn set_extract(&self, extract: bool, delete_archives: bool) {
+        self.send(Command::SetExtract {
+            extract,
+            delete_archives,
+        });
     }
 
     /// Stops everything, saving the queue. Unfinished downloads resume next time.
@@ -378,6 +410,9 @@ enum Step {
         at: Remote,
         path: String,
     },
+    Extract(PathBuf),
+    /// Nothing left to do but say so.
+    Finish,
     Impossible(String),
 }
 
@@ -388,7 +423,7 @@ impl Step {
             | Step::Upload { at, .. }
             | Step::ExpandRemote { at, .. }
             | Step::Mkdir { at, .. } => Some(at),
-            Step::ExpandLocal(_) | Step::Impossible(_) => None,
+            Step::ExpandLocal(_) | Step::Extract(_) | Step::Finish | Step::Impossible(_) => None,
         }
     }
 }
@@ -407,6 +442,8 @@ struct Scheduler {
     handshake: HandshakeOptions,
     queue_file: Option<PathBuf>,
     staging_dir: PathBuf,
+    extract: bool,
+    delete_archives: bool,
 }
 
 impl Scheduler {
@@ -435,6 +472,8 @@ impl Scheduler {
             handshake: config.handshake,
             queue_file: config.queue_file,
             staging_dir: config.staging_dir,
+            extract: config.extract,
+            delete_archives: config.delete_archives,
         };
         (s, reports_rx)
     }
@@ -498,6 +537,8 @@ impl Scheduler {
             attempts: 0,
             staged: false,
             expanded: false,
+            extracted: false,
+            cleanup: None,
         }
     }
 
@@ -521,9 +562,23 @@ impl Scheduler {
         }
     }
 
+    /// Each server-to-server job stages in a folder of its own.
+    fn staging_job_dir(&self, job: &Job) -> PathBuf {
+        self.staging_dir.join(job.id.to_string())
+    }
+
     fn staging_path(&self, job: &Job) -> PathBuf {
-        self.staging_dir
-            .join(format!("{}-{}", job.id, safe_local_name(&job.src.name())))
+        self.staging_job_dir(job)
+            .join(safe_local_name(&job.src.name()))
+    }
+
+    /// Whether this file job should be unpacked once it's here.
+    fn wants_extract(&self, job: &Job) -> bool {
+        self.extract
+            && !job.is_dir
+            && !job.extracted
+            && job.src.remote().is_some()
+            && crate::extract::kind(&job.src.name()).is_some()
     }
 
     fn step(&self, job: &Job) -> Step {
@@ -546,16 +601,27 @@ impl Scheduler {
             };
         }
         match (&job.src, &job.dst) {
-            (Loc::Remote(at, remote), Loc::Local(local)) => Step::Download {
-                at: at.clone(),
-                remote: remote.clone(),
-                local: local.clone(),
-            },
+            (Loc::Remote(at, remote), Loc::Local(local)) => {
+                if !job.staged {
+                    Step::Download {
+                        at: at.clone(),
+                        remote: remote.clone(),
+                        local: local.clone(),
+                    }
+                } else if self.wants_extract(job) {
+                    Step::Extract(local.clone())
+                } else {
+                    Step::Finish
+                }
+            }
             (Loc::Local(local), Loc::Remote(at, remote)) => Step::Upload {
                 at: at.clone(),
                 local: local.clone(),
                 remote: remote.clone(),
             },
+            (Loc::Remote(_, _), Loc::Remote(_, _)) if job.staged && self.wants_extract(job) => {
+                Step::Extract(self.staging_path(job))
+            }
             (Loc::Remote(from, remote), Loc::Remote(to, dst)) => {
                 if job.staged {
                     Step::Upload {
@@ -588,9 +654,7 @@ impl Scheduler {
             let _ = std::fs::remove_file(ftp::part_path(p));
         }
         if job.src.remote().is_some() && job.dst.remote().is_some() {
-            let staged = self.staging_path(job);
-            let _ = std::fs::remove_file(ftp::part_path(&staged));
-            let _ = std::fs::remove_file(staged);
+            let _ = std::fs::remove_dir_all(self.staging_job_dir(job));
         }
     }
 
@@ -681,6 +745,13 @@ impl Scheduler {
                 }
                 self.servers = new;
                 self.retire_idle_lanes();
+            }
+            Command::SetExtract {
+                extract,
+                delete_archives,
+            } => {
+                self.extract = extract;
+                self.delete_archives = delete_archives;
             }
             Command::Shutdown(_) => unreachable!("handled in run"),
         }
@@ -943,7 +1014,9 @@ impl Scheduler {
                     self.lanes[idx].busy = Some(Busy::Other);
                     Work::Mkdir { id, remote: path }
                 }
-                Step::ExpandLocal(_) | Step::Impossible(_) => unreachable!("no lane"),
+                Step::ExpandLocal(_) | Step::Extract(_) | Step::Finish | Step::Impossible(_) => {
+                    unreachable!("no lane")
+                }
             };
             let _ = tx.send(work);
             self.emit_job(i);
@@ -971,6 +1044,11 @@ impl Scheduler {
                     Step::ExpandLocal(dir) => {
                         let result = read_local_dir(&dir);
                         self.expanded(i, result);
+                    }
+                    Step::Extract(archive) => self.start_extract(i, archive),
+                    Step::Finish => {
+                        self.jobs[i].state = JobState::Done(self.jobs[i].size);
+                        self.emit_job(i);
                     }
                     Step::Impossible(msg) => {
                         self.jobs[i].state = JobState::Failed(msg);
@@ -1034,17 +1112,21 @@ impl Scheduler {
                 }
                 match result {
                     Ok(Outcome::Complete(bytes)) => {
+                        let wants_extract = self.wants_extract(&self.jobs[i]);
                         let job = &mut self.jobs[i];
                         let two_step = job.src.remote().is_some() && job.dst.remote().is_some();
+                        let fetched = job.src.remote().is_some() && !job.staged;
                         job.attempts = 0;
-                        if two_step && !job.staged {
-                            // Fetched to the staging area; now send it on.
+                        if fetched && (two_step || wants_extract) {
+                            // Here; now unpack it, or send it on.
                             job.staged = true;
                             job.state = JobState::Waiting;
                         } else {
+                            job.staged = true;
                             job.state = JobState::Done(bytes);
                             if two_step {
-                                let _ = std::fs::remove_file(self.staging_path(&self.jobs[i]));
+                                let _ =
+                                    std::fs::remove_dir_all(self.staging_job_dir(&self.jobs[i]));
                             }
                         }
                         self.emit_job(i);
@@ -1065,6 +1147,19 @@ impl Scheduler {
                 }
                 self.expanded(i, result);
             }
+            Report::ExtractProgress { id, done, total } => {
+                if let Some(i) = self.find(id)
+                    && matches!(self.jobs[i].state, JobState::Extracting { .. })
+                {
+                    self.jobs[i].state = JobState::Extracting { done, total };
+                    let _ = self.events.send(Event::Job(self.jobs[i].clone()));
+                }
+            }
+            Report::Extracted { id, result } => {
+                if let Some(i) = self.find(id) {
+                    self.extracted(i, result);
+                }
+            }
             Report::Made { lane, id, result } => {
                 self.lane_idle(lane);
                 let Some(i) = self.find(id) else { return };
@@ -1081,6 +1176,115 @@ impl Scheduler {
             }
         }
         self.dispatch();
+    }
+
+    /// An archive finished unpacking (or couldn't be).
+    fn extracted(&mut self, i: usize, result: Result<crate::extract::Outcome, String>) {
+        use crate::extract::Outcome as X;
+        if self.jobs[i].state == JobState::Cancelled {
+            self.clean_up(&self.jobs[i]);
+            return;
+        }
+        let name = self.jobs[i].src.name();
+        let to_server = self.jobs[i].dst.remote().is_some();
+        match result {
+            Ok(X::Extracted { folder, .. }) if to_server => {
+                // Send the unpacked folder instead of the archive.
+                let _ = std::fs::remove_file(self.staging_path(&self.jobs[i]));
+                let folder_name = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| name.clone());
+                let parent = match &self.jobs[i].dst {
+                    Loc::Remote(at, path) => Loc::Remote(at.clone(), crate::ftp::parent(path)),
+                    Loc::Local(_) => unreachable!("to_server"),
+                };
+                let dst = self.dst_child(&parent, &folder_name, &mut HashSet::new());
+                let cleanup = self.staging_job_dir(&self.jobs[i]);
+                let job = &mut self.jobs[i];
+                job.src = Loc::Local(folder);
+                job.dst = dst;
+                job.is_dir = true;
+                job.expanded = false;
+                job.extracted = true;
+                job.cleanup = Some(cleanup);
+                job.state = JobState::Waiting;
+                self.emit(Event::Notice(format!(
+                    "unpacked {name}; sending its contents"
+                )));
+                self.emit_job(i);
+            }
+            Ok(X::Extracted { folder, .. }) => {
+                if self.delete_archives
+                    && let Loc::Local(archive) = &self.jobs[i].dst
+                {
+                    let _ = std::fs::remove_file(archive);
+                }
+                let job = &mut self.jobs[i];
+                job.extracted = true;
+                job.state = JobState::Done(job.size);
+                self.emit(Event::Notice(format!(
+                    "unpacked {name} into {}",
+                    folder.display()
+                )));
+                self.emit_job(i);
+            }
+            Ok(X::NoTool) => {
+                let job = &mut self.jobs[i];
+                job.extracted = true;
+                // Kept as it is: on this computer, done; for a server, sent as is.
+                job.state = if to_server {
+                    JobState::Waiting
+                } else {
+                    JobState::Done(job.size)
+                };
+                self.emit(Event::Notice(format!(
+                    "{name} not unpacked: RAR files need 7-Zip or WinRAR installed"
+                )));
+                self.emit_job(i);
+            }
+            Err(e) => {
+                // Unpacking again won't help; it waits for "retry failed".
+                self.jobs[i].state = JobState::Failed(format!("unpack: {e}"));
+                self.emit_job(i);
+            }
+        }
+    }
+
+    fn start_extract(&mut self, i: usize, archive: PathBuf) {
+        let id = self.jobs[i].id;
+        self.jobs[i].state = JobState::Extracting { done: 0, total: 0 };
+        self.emit_job(i);
+        let reports = self.reports_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut last = Instant::now() - PROGRESS_EVERY;
+            let result = crate::extract::extract(&archive, |done, total| {
+                if last.elapsed() >= PROGRESS_EVERY {
+                    last = Instant::now();
+                    let _ = reports.send(Report::ExtractProgress { id, done, total });
+                }
+            });
+            let _ = reports.send(Report::Extracted { id, result });
+        });
+    }
+
+    /// Removes staging folders whose contents have all been sent.
+    fn clean_staging(&mut self) {
+        for i in 0..self.jobs.len() {
+            let Some(dir) = self.jobs[i].cleanup.clone() else {
+                continue;
+            };
+            let busy = self.jobs.iter().any(|j| {
+                !j.state.is_finished()
+                    && !matches!(j.state, JobState::Failed(_))
+                    && matches!(&j.src, Loc::Local(p) if p.starts_with(&dir))
+            });
+            if !busy {
+                let _ = std::fs::remove_dir_all(&dir);
+                self.jobs[i].cleanup = None;
+                self.dirty = true;
+            }
+        }
     }
 
     /// A folder's contents arrived: queue them right after it.
@@ -1162,6 +1366,7 @@ impl Scheduler {
                 changed = true;
             }
         }
+        self.clean_staging();
         // Close FTP lanes nothing has needed for a while.
         for idx in 0..self.lanes.len() {
             let l = &self.lanes[idx];
@@ -1261,7 +1466,7 @@ fn load_queue(path: &Path) -> Vec<Job> {
     for job in &mut jobs {
         if matches!(
             job.state,
-            JobState::Active { .. } | JobState::Retrying { .. }
+            JobState::Active { .. } | JobState::Retrying { .. } | JobState::Extracting { .. }
         ) {
             job.state = JobState::Waiting;
         }
@@ -1383,6 +1588,15 @@ enum Report {
         lane: usize,
         id: JobId,
         result: Result<(), String>,
+    },
+    ExtractProgress {
+        id: JobId,
+        done: u64,
+        total: u64,
+    },
+    Extracted {
+        id: JobId,
+        result: Result<crate::extract::Outcome, String>,
     },
 }
 
@@ -1699,6 +1913,8 @@ mod tests {
             attempts: 0,
             staged: false,
             expanded: false,
+            extracted: false,
+            cleanup: None,
         }
     }
 
@@ -1736,11 +1952,14 @@ mod tests {
         match s.step(&j) {
             Step::Download { at, local, .. } => {
                 assert_eq!(at, Remote::Xbins);
-                assert_eq!(local, PathBuf::from("stage").join("7-a.zip"));
+                assert_eq!(local, PathBuf::from("stage").join("7").join("a.zip"));
             }
             _ => panic!("expected download"),
         }
+        // Staged: an archive is unpacked first, then sent on.
         j.staged = true;
+        assert!(matches!(s.step(&j), Step::Extract(_)));
+        j.extracted = true;
         assert!(matches!(
             s.step(&j),
             Step::Upload {
@@ -1748,6 +1967,16 @@ mod tests {
                 ..
             }
         ));
+        // To this computer: fetch, unpack, finish.
+        let mut d = job(
+            Loc::Remote(Remote::Xbins, "/a.zip".into()),
+            local.clone(),
+            false,
+        );
+        d.staged = true;
+        assert!(matches!(s.step(&d), Step::Extract(p) if p == Path::new("a.zip")));
+        d.extracted = true;
+        assert!(matches!(s.step(&d), Step::Finish));
         assert!(matches!(
             s.step(&job(local.clone(), local, false)),
             Step::Impossible(_)

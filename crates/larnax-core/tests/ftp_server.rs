@@ -227,3 +227,120 @@ async fn engine_uploads_downloads_and_copies_between_servers() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(work);
 }
+
+fn make_zip(path: &Path, files: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, data) in files {
+        w.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap();
+}
+
+#[tokio::test]
+async fn archives_unpack_on_the_way() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let base = format!("/unpack-{}", fastrand::u32(..));
+    let work = scratch("unpack");
+    let zip_path = work.join("Cool App v2.zip");
+    make_zip(
+        &zip_path,
+        &[
+            ("Cool App/default.xbe", b"xbe!"),
+            ("Cool App/skin/a.png", b"png"),
+        ],
+    );
+
+    let srv = |id: &str, fatx: bool| FtpServer {
+        id: id.into(),
+        name: id.into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx,
+    };
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: work.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![srv("a", false), srv("box", true)]);
+    let a = Remote::Ftp("a".into());
+    let xbox = Remote::Ftp("box".into());
+
+    // Put the archive on server a, as it is (uploads never unpack).
+    engine.enqueue(
+        Loc::Local(zip_path.clone()),
+        false,
+        0,
+        Loc::Remote(a.clone(), base.clone()),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+
+    // Download it: it unpacks next to itself, keeping the archive.
+    let down = work.join("down");
+    std::fs::create_dir_all(&down).unwrap();
+    engine.enqueue(
+        Loc::Remote(a.clone(), format!("{base}/Cool App v2.zip")),
+        false,
+        0,
+        Loc::Local(down.clone()),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    assert_eq!(
+        std::fs::read(down.join("Cool App").join("default.xbe")).unwrap(),
+        b"xbe!"
+    );
+    assert!(down.join("Cool App v2.zip").is_file());
+
+    // Server to "Xbox": the unpacked folder arrives, not the archive.
+    engine.enqueue(
+        Loc::Remote(a.clone(), format!("{base}/Cool App v2.zip")),
+        false,
+        0,
+        Loc::Remote(xbox.clone(), format!("{base}/E")),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    let on_box: Vec<String> = engine
+        .list(xbox.clone(), &format!("{base}/E"))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(on_box, ["Cool App"]);
+    let inside: Vec<String> = engine
+        .list(xbox.clone(), &format!("{base}/E/Cool App"))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(inside, ["skin", "default.xbe"]);
+
+    // Staging empties once the folder has been sent (checked each second).
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let left: Vec<_> = std::fs::read_dir(work.join("staging"))
+        .map(|r| r.collect())
+        .unwrap_or_default();
+    assert!(left.is_empty(), "staging cleaned up: {left:?}");
+
+    engine
+        .op(
+            a.clone(),
+            FsOp::Delete {
+                path: base.clone(),
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}

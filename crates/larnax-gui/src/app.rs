@@ -193,6 +193,8 @@ pub struct App {
     /// Tab was pressed this frame (taken out before egui's focus moves see it).
     tab: bool,
     sound: Sound,
+    /// 7-Zip or WinRAR, for RAR files, if installed.
+    rar_tool: Option<PathBuf>,
 }
 
 impl App {
@@ -215,6 +217,8 @@ impl App {
             let mut config = EngineConfig {
                 lanes: settings.lanes,
                 handshake: HandshakeOptions::default(),
+                extract: settings.extract,
+                delete_archives: settings.delete_archives,
                 ..EngineConfig::default()
             };
             if offline {
@@ -286,6 +290,7 @@ impl App {
             offline,
             tab: false,
             sound: Sound::default(),
+            rar_tool: larnax_core::extract::rar_tool(),
         }
     }
 
@@ -618,6 +623,7 @@ impl App {
                 self.jobs.remove(&id);
             }
             Event::Paused(p) => self.paused = p,
+            Event::Notice(text) => self.log("FS", text, false),
             Event::Lane { lane, at, status } => {
                 if self.lanes.len() <= lane {
                     self.lanes
@@ -1307,7 +1313,12 @@ impl App {
         let active = self
             .jobs
             .values()
-            .filter(|j| matches!(j.state, JobState::Active { .. }))
+            .filter(|j| {
+                matches!(
+                    j.state,
+                    JobState::Active { .. } | JobState::Extracting { .. }
+                )
+            })
             .count();
         let open = self
             .jobs
@@ -1800,6 +1811,30 @@ impl App {
                                 self.sound.dial_in();
                             }
                         });
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("ARCHIVES").color(theme::DIM));
+                        let before = (self.settings.extract, self.settings.delete_archives);
+                        ui.checkbox(
+                            &mut self.settings.extract,
+                            "Unpack zip, 7z and rar files after downloading",
+                        );
+                        ui.add_enabled(
+                            self.settings.extract,
+                            egui::Checkbox::new(
+                                &mut self.settings.delete_archives,
+                                "Then delete the archive (downloads to this computer)",
+                            ),
+                        );
+                        if before != (self.settings.extract, self.settings.delete_archives) {
+                            self.engine
+                                .set_extract(self.settings.extract, self.settings.delete_archives);
+                        }
+                        let rar = match &self.rar_tool {
+                            Some(t) => format!("RAR files open with {}", t.display()),
+                            None => "RAR files need 7-Zip or WinRAR installed".to_string(),
+                        };
+                        ui.label(RichText::new(rar).color(theme::DIM).font(theme::font(12.0)));
+                        ui.add_space(8.0);
                         ui.checkbox(&mut self.settings.raw_irc, "Show raw IRC lines in the log");
                         ui.add_space(8.0);
                         if ui.button("CLOSE").clicked() {
@@ -2119,7 +2154,7 @@ impl QueueCounts {
         let mut c = Self::default();
         for j in jobs {
             match j.state {
-                JobState::Active { .. } => c.active += 1,
+                JobState::Active { .. } | JobState::Extracting { .. } => c.active += 1,
                 JobState::Waiting => c.waiting += 1,
                 JobState::Retrying { .. } => c.retrying += 1,
                 JobState::Failed(_) => c.failed += 1,
@@ -2151,6 +2186,7 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     let font = theme::font(13.0);
     let (label, fg, bar) = match &job.state {
         JobState::Active { .. } => ("ACTIVE", theme::GREEN, theme::GREEN),
+        JobState::Extracting { .. } => ("UNPACK", theme::BRIGHT, theme::BRIGHT),
         JobState::Waiting => ("WAIT", theme::GREEN, theme::GREEN),
         JobState::Retrying { .. } => ("RETRY", theme::AMBER, theme::AMBER),
         JobState::Failed(_) => ("FAILED", theme::ORANGE, theme::ORANGE),
@@ -2159,6 +2195,19 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     };
     let (pct, info) = match &job.state {
         JobState::Active { .. } if job.is_dir => (0.0, "listing folder".to_string()),
+        JobState::Extracting { done, total } => {
+            let pct = if *total > 0 {
+                *done as f32 / *total as f32
+            } else {
+                0.0
+            };
+            let info = if *total > 0 {
+                format!("unpacking {}", theme::size(*total))
+            } else {
+                "unpacking".to_string()
+            };
+            (pct, info)
+        }
         JobState::Active {
             done,
             total,

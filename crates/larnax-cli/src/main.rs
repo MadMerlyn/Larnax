@@ -233,6 +233,7 @@ async fn print_events(
                 LaneStatus::Error(e) => eprintln!("[lane {lane}] {e}"),
             },
             Event::Irc { lane, event } => print_irc(lane, event, verbose),
+            Event::Notice(text) => eprintln!("  {text}"),
             Event::Job(job) => {
                 let label = match &job.state {
                     JobState::Active {
@@ -251,6 +252,7 @@ async fn print_events(
                         "active".to_string()
                     }
                     JobState::Waiting => "waiting".into(),
+                    JobState::Extracting { .. } => "unpacking".into(),
                     JobState::Retrying { attempt, error, .. } => {
                         format!("retry {attempt}: {error}")
                     }

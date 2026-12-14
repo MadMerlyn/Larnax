@@ -362,6 +362,14 @@ pub fn part_path(local: &Path) -> PathBuf {
     local.with_file_name(name)
 }
 
+/// The folder above a remote path; `/` for anything at the top.
+pub fn parent(path: &str) -> String {
+    match path.trim_end_matches('/').rsplit_once('/') {
+        Some((p, _)) if !p.is_empty() => p.to_string(),
+        _ => "/".to_string(),
+    }
+}
+
 /// Joins an FTP folder path and a name with exactly one `/`.
 pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
