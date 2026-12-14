@@ -26,6 +26,7 @@ use crate::sound::Sound;
 use crate::theme;
 
 const LOG_CAP: usize = 2000;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const QUEUE_ROW_H: f32 = 20.0;
 const REVEAL_SECS: f64 = 0.9;
 const LINE_DECODE_SECS: f64 = 0.5;
@@ -266,7 +267,7 @@ impl App {
         let overlay = wants_xbins.then(|| Overlay {
             rain: Rain::new(16.0),
             lines: vec![
-                ("TEAM MADMEN // LARNAX v0.1".into(), 0.0, false),
+                (format!("TEAM MADMEN // LARNAX v{VERSION}"), 0.0, false),
                 ("REACHING EFNET FOR AN XBINS LOGIN".into(), 0.0, false),
             ],
             reveal_start: None,
@@ -1272,9 +1273,9 @@ impl App {
             .layout_no_wrap(title.into(), title_font.clone(), theme::p().bright)
             .size()
             .x;
-        let sub = "v0.1 // TEAM MADMEN";
+        let sub = format!("v{VERSION} // TEAM MADMEN");
         let sub_w = painter
-            .layout_no_wrap(sub.into(), theme::font(13.0), theme::p().dim)
+            .layout_no_wrap(sub.clone(), theme::font(13.0), theme::p().dim)
             .size()
             .x;
         let tbox = Rect::from_min_size(
