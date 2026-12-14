@@ -57,8 +57,9 @@ pub struct HandshakeOptions {
     pub port: u16,
     /// The most servers tried at the same time.
     pub parallel: usize,
-    /// If no server has asked the bot yet after this long, another server
-    /// joins in. Once one has asked, Larnax waits for the bot's reply.
+    /// If no server has even registered after this long, another server
+    /// joins in. A server that is making progress is left to finish, so
+    /// normally only one request reaches the bot.
     pub stagger: Duration,
     pub connect_timeout: Duration,
     /// Time allowed per server, from connecting to receiving the login.
@@ -71,7 +72,7 @@ impl Default for HandshakeOptions {
             servers: DEFAULT_SERVERS.iter().map(|s| s.to_string()).collect(),
             port: 6667,
             parallel: 3,
-            stagger: Duration::from_secs(6),
+            stagger: Duration::from_secs(15),
             connect_timeout: Duration::from_secs(10),
             login_timeout: Duration::from_secs(60),
         }
@@ -132,21 +133,24 @@ pub async fn fetch_login(
     fastrand::shuffle(&mut pending);
     let total = pending.len();
     let mut set = JoinSet::new();
-    let asked = Arc::new(AtomicBool::new(false));
+    let progressed = Arc::new(AtomicBool::new(false));
 
     let spawn_next = |set: &mut JoinSet<Option<(XbinsLogin, IrcPresence)>>,
                       pending: &mut Vec<String>| {
         if let Some(server) = pending.pop() {
             let opts = opts.clone();
             let events = events.clone();
-            let asked = asked.clone();
-            set.spawn(async move { try_server(&server, &opts, events.as_ref(), &asked).await });
+            let progressed = progressed.clone();
+            set.spawn(
+                async move { try_server(&server, &opts, events.as_ref(), &progressed).await },
+            );
         }
     };
 
-    // Start with one server. Bring in another only if the running ones fail,
-    // or have not delivered within `stagger`, up to `parallel` at once. This
-    // is quick when a server is slow, but usually only one asks the bot.
+    // Start with one server. Bring in another when one fails, or when none
+    // has registered within `stagger` (up to `parallel` at once). Once a
+    // server has registered it is left to finish, so usually only one asks
+    // the bot.
     spawn_next(&mut set, &mut pending);
     loop {
         tokio::select! {
@@ -159,7 +163,7 @@ pub async fn fetch_login(
                 Some(_) => spawn_next(&mut set, &mut pending),
             },
             _ = tokio::time::sleep(opts.stagger),
-                if set.len() < opts.parallel.max(1) && !pending.is_empty() && !asked.load(Ordering::Relaxed) => {
+                if set.len() < opts.parallel.max(1) && !pending.is_empty() && !progressed.load(Ordering::Relaxed) => {
                 spawn_next(&mut set, &mut pending);
             }
         }
@@ -229,7 +233,7 @@ async fn try_server(
     server: &str,
     opts: &HandshakeOptions,
     events: Option<&mpsc::UnboundedSender<IrcEvent>>,
-    asked_any: &AtomicBool,
+    progressed: &AtomicBool,
 ) -> Option<(XbinsLogin, IrcPresence)> {
     let emit = |e: IrcEvent| {
         if let Some(tx) = events {
@@ -303,6 +307,7 @@ async fn try_server(
         match msg.command {
             "PING" => send!("PONG :{}", msg.params.last().copied().unwrap_or("")),
             "001" => {
+                progressed.store(true, Ordering::Relaxed);
                 emit(IrcEvent::Registered {
                     server: server.to_string(),
                     nick: nick.clone(),
@@ -324,7 +329,6 @@ async fn try_server(
                     });
                 }
                 asked = true;
-                asked_any.store(true, Ordering::Relaxed);
                 send!("PRIVMSG {CHANNEL} :!list");
                 emit(IrcEvent::AskedForLogin {
                     server: server.to_string(),

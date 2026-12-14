@@ -1,14 +1,15 @@
 //! larnax-cli: a command-line test bench for larnax-core.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use larnax_core::engine::{Engine, EngineConfig, Event, Job, JobState, LaneStatus};
 use larnax_core::ftp::{self, EntryKind};
-use larnax_core::{HandshakeOptions, IrcEvent, XbinsConnection};
+use larnax_core::{HandshakeOptions, IrcEvent};
 use tokio::sync::mpsc;
 
 #[derive(Parser)]
@@ -17,6 +18,9 @@ struct Cli {
     /// Show every IRC line sent and received.
     #[arg(long, short, global = true)]
     verbose: bool,
+    /// Xbins connections to use (each costs one request to the bot).
+    #[arg(long, global = true, default_value_t = 1)]
+    lanes: usize,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -34,12 +38,19 @@ enum Cmd {
         #[arg(default_value = "/")]
         path: String,
     },
-    /// Download one file from Xbins (resumes a partial download).
+    /// Download files or folders from Xbins (resumes partial downloads).
     Get {
-        remote: String,
+        #[arg(required = true)]
+        remote: Vec<String>,
         /// Folder to save into.
         #[arg(long, default_value = ".")]
         to: PathBuf,
+        /// Test browsing during a download: list this folder...
+        #[arg(long)]
+        browse: Option<String>,
+        /// ...this many seconds after the first download starts.
+        #[arg(long, default_value_t = 5)]
+        browse_after: u64,
     },
     /// Walk the folder tree and report how big it is.
     Crawl {
@@ -59,174 +70,297 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "warn,larnax_core=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
         )
         .with_target(false)
         .init();
 
-    let conn = connect(cli.verbose).await?;
-    let mut session = conn.session;
-    let login = conn.login;
-    let irc = conn.irc;
+    if let Cmd::Login { reuse_after } = &cli.cmd {
+        return login_test(cli.verbose, reuse_after).await;
+    }
 
-    match cli.cmd {
-        Cmd::Login { reuse_after } => {
-            if reuse_after.is_empty() {
-                session.quit().await;
-                return Ok(());
-            }
-            let try_login = |label: String| {
-                let login = login.clone();
-                async move {
-                    let r = ftp::Session::connect(
-                        &login.host,
-                        login.port,
-                        &login.user,
-                        &login.password,
-                    )
-                    .await;
-                    println!(
-                        "{label}: {}",
-                        match &r {
-                            Ok(_) => "accepted".to_string(),
-                            Err(e) => format!("refused ({e})"),
-                        }
-                    );
-                    r.ok()
-                }
-            };
-            // A second session while the first is still open (parallel transfers).
-            let second = try_login("2nd session while 1st open, IRC online".into()).await;
-            if let Some(s) = second {
-                s.quit().await;
-            }
-            session.quit().await;
-            let started = Instant::now();
-            for secs in reuse_after {
-                let wait = std::time::Duration::from_secs(secs).saturating_sub(started.elapsed());
-                tokio::time::sleep(wait).await;
-                let label = format!(
-                    "reuse {:>4}s after quitting FTP, IRC {}",
-                    started.elapsed().as_secs(),
-                    if irc.is_online() { "online" } else { "gone" }
-                );
-                if let Some(s) = try_login(label).await {
-                    s.quit().await;
-                }
-            }
-            drop(irc);
-            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            if let Some(s) = try_login("reuse 5s after leaving IRC".into()).await {
-                s.quit().await;
-            }
-            return Ok(());
-        }
-        Cmd::Ls { path } => {
-            for e in session
-                .list(&path)
-                .await
-                .with_context(|| format!("listing {path}"))?
-            {
-                let size = if e.kind == EntryKind::Dir {
-                    "<DIR>".to_string()
-                } else {
-                    human(e.size)
-                };
-                let name = if e.kind == EntryKind::Dir {
-                    format!("{}/", e.name)
-                } else {
-                    e.name
-                };
-                println!("{size:>10}  {name}");
-            }
-        }
-        Cmd::Get { remote, to } => {
-            let name = remote.rsplit('/').next().unwrap_or(&remote);
-            let local = to.join(name);
-            let started = Instant::now();
-            let mut last = Instant::now();
-            let bytes = session
-                .download(&remote, &local, |done, total| {
-                    if last.elapsed().as_millis() >= 250 || done == total {
-                        last = Instant::now();
-                        let pct = (done * 100).checked_div(total).unwrap_or(100);
-                        let rate = done as f64 / started.elapsed().as_secs_f64().max(0.001);
-                        print!(
-                            "\r{pct:>3}%  {} / {}  {}/s   ",
-                            human(done),
-                            human(total),
-                            human(rate as u64)
-                        );
-                        let _ = std::io::stdout().flush();
-                    }
-                })
-                .await?;
-            println!(
-                "\nsaved {} ({}) in {:.1}s",
-                local.display(),
-                human(bytes),
-                started.elapsed().as_secs_f64()
-            );
-        }
+    // The CLI keeps its queue in memory so it never touches the app's queue.
+    let config = EngineConfig {
+        lanes: cli.lanes,
+        handshake: HandshakeOptions::default(),
+        queue_file: None,
+    };
+    let (engine, events) = Engine::start(config);
+    let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
+    tokio::spawn(print_events(events, cli.verbose, jobs_tx));
+
+    let result = match cli.cmd {
+        Cmd::Login { .. } => unreachable!(),
+        Cmd::Ls { path } => ls(&engine, &path).await,
+        Cmd::Get {
+            remote,
+            to,
+            browse,
+            browse_after,
+        } => get(&engine, jobs_rx, &remote, &to, browse, browse_after).await,
         Cmd::Crawl {
             path,
             max_depth,
             out,
-        } => crawl(&mut session, &path, max_depth, out).await?,
+        } => crawl(&engine, &path, max_depth, out).await,
+    };
+    engine.shutdown().await;
+    result
+}
+
+async fn ls(engine: &Engine, path: &str) -> Result<()> {
+    let entries = engine
+        .list(path)
+        .await
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("listing {path}"))?;
+    for e in entries {
+        let size = if e.kind == EntryKind::Dir {
+            "<DIR>".to_string()
+        } else {
+            human(e.size)
+        };
+        let name = if e.kind == EntryKind::Dir {
+            format!("{}/", e.name)
+        } else {
+            e.name
+        };
+        println!("{size:>10}  {name}");
     }
-    session.quit().await;
     Ok(())
 }
 
-async fn connect(verbose: bool) -> Result<XbinsConnection> {
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    // Runs for the life of the IRC connection; not awaited.
-    tokio::spawn(async move {
-        while let Some(ev) = rx.recv().await {
-            match ev {
-                IrcEvent::Connecting { server } => eprintln!("> {server}: connecting"),
-                IrcEvent::Connected { server, after } => {
-                    eprintln!("> {server}: connected in {:.1}s", after.as_secs_f64())
+async fn get(
+    engine: &Engine,
+    mut jobs: mpsc::UnboundedReceiver<Job>,
+    remotes: &[String],
+    to: &std::path::Path,
+    browse: Option<String>,
+    browse_after: u64,
+) -> Result<()> {
+    // Look each path up in its parent folder to learn whether it is a folder, and its size.
+    for remote in remotes {
+        let trimmed = remote.trim_end_matches('/');
+        let (parent, name) = trimmed
+            .rsplit_once('/')
+            .context("give a full path, like /XBOX/file.zip")?;
+        let parent = if parent.is_empty() { "/" } else { parent };
+        let entries = engine.list(parent).await.map_err(anyhow::Error::msg)?;
+        let Some(entry) = entries.iter().find(|e| e.name == name) else {
+            bail!("{remote}: not found in {parent}");
+        };
+        engine.enqueue(trimmed, entry.kind == EntryKind::Dir, entry.size, to);
+    }
+
+    let mut states: HashMap<u64, JobState> = HashMap::new();
+    let mut browse_at: Option<Instant> = None;
+    let mut browse = browse;
+    let started = Instant::now();
+    loop {
+        let job = tokio::select! {
+            j = jobs.recv() => match j { Some(j) => j, None => break },
+            _ = tokio::time::sleep(Duration::from_millis(200)), if browse_at.is_some() => {
+                if browse_at.is_some_and(|t| Instant::now() >= t)
+                    && let Some(path) = browse.take()
+                {
+                    browse_at = None;
+                    let t = Instant::now();
+                    eprintln!("\n[browse] listing {path} during the download...");
+                    match engine.list(&path).await {
+                        Ok(e) => eprintln!("[browse] {} entries in {:.1}s; download resumes", e.len(), t.elapsed().as_secs_f64()),
+                        Err(e) => eprintln!("[browse] failed: {e}"),
+                    }
                 }
-                IrcEvent::Registered { server, nick } => {
-                    eprintln!("> {server}: registered as {nick}")
-                }
-                IrcEvent::Joined { server } => eprintln!("> {server}: joined #xbins"),
-                IrcEvent::AskedForLogin { server } => eprintln!("> {server}: sent !list"),
-                IrcEvent::Failed { server, reason } => eprintln!("> {server}: gave up ({reason})"),
-                IrcEvent::Raw {
-                    server,
-                    outgoing,
-                    line,
-                } if verbose => {
-                    eprintln!(
-                        "  {server} {} {}",
-                        if outgoing { "<<" } else { ">>" },
-                        line.escape_debug()
-                    )
-                }
-                IrcEvent::Raw { .. } => {}
+                continue;
             }
+        };
+        if browse.is_some()
+            && browse_at.is_none()
+            && matches!(job.state, JobState::Active { done, .. } if done > 0)
+        {
+            browse_at = Some(Instant::now() + Duration::from_secs(browse_after));
+        }
+        states.insert(job.id, job.state.clone());
+        if states.values().all(|s| {
+            matches!(
+                s,
+                JobState::Done(_) | JobState::Failed(_) | JobState::Cancelled
+            )
+        }) {
+            break;
+        }
+    }
+    let failed = states
+        .values()
+        .filter(|s| matches!(s, JobState::Failed(_)))
+        .count();
+    let done: u64 = states
+        .values()
+        .map(|s| if let JobState::Done(b) = s { *b } else { 0 })
+        .sum();
+    println!(
+        "\n{} jobs, {failed} failed, {} downloaded in {:.0}s",
+        states.len(),
+        human(done),
+        started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+async fn print_events(
+    mut events: mpsc::UnboundedReceiver<Event>,
+    verbose: bool,
+    jobs: mpsc::UnboundedSender<Job>,
+) {
+    let mut last_state: HashMap<u64, String> = HashMap::new();
+    while let Some(ev) = events.recv().await {
+        match ev {
+            Event::Lane { lane, status } => match status {
+                LaneStatus::Off => eprintln!("[lane {lane}] offline"),
+                LaneStatus::Connecting => eprintln!("[lane {lane}] connecting to Xbins..."),
+                LaneStatus::Online { user } => {
+                    eprintln!("[lane {lane}] FTP ACCESS GRANTED as {user}")
+                }
+                LaneStatus::Error(e) => eprintln!("[lane {lane}] {e}"),
+            },
+            Event::Irc { lane, event } => print_irc(lane, event, verbose),
+            Event::Job(job) => {
+                let label = match &job.state {
+                    JobState::Active {
+                        done, total, rate, ..
+                    } => {
+                        let pct = (done * 100).checked_div(*total).unwrap_or(100);
+                        if !job.is_dir {
+                            eprint!(
+                                "\r  {pct:>3}%  {} / {}  {}/s  {}   ",
+                                human(*done),
+                                human(*total),
+                                human(*rate as u64),
+                                short(&job.remote)
+                            );
+                        }
+                        "active".to_string()
+                    }
+                    JobState::Waiting => "waiting".into(),
+                    JobState::Retrying { attempt, error, .. } => {
+                        format!("retry {attempt}: {error}")
+                    }
+                    JobState::Failed(e) => format!("FAILED: {e}"),
+                    JobState::Done(bytes) => format!("done ({})", human(*bytes)),
+                    JobState::Cancelled => "cancelled".into(),
+                };
+                if last_state.get(&job.id) != Some(&label) {
+                    if label != "active" || job.is_dir {
+                        eprintln!("\n  #{} {}: {label}", job.id, short(&job.remote));
+                    }
+                    last_state.insert(job.id, label);
+                }
+                let _ = jobs.send(job);
+            }
+            Event::Removed(_) | Event::Paused(_) => {}
+        }
+    }
+}
+
+fn print_irc(lane: usize, ev: IrcEvent, verbose: bool) {
+    match ev {
+        IrcEvent::Connecting { server } => eprintln!("[lane {lane}] {server}: connecting"),
+        IrcEvent::Connected { server, after } => eprintln!(
+            "[lane {lane}] {server}: connected in {:.1}s",
+            after.as_secs_f64()
+        ),
+        IrcEvent::Registered { server, nick } => {
+            eprintln!("[lane {lane}] {server}: registered as {nick}")
+        }
+        IrcEvent::Joined { server } => eprintln!("[lane {lane}] {server}: joined #xbins"),
+        IrcEvent::AskedForLogin { server } => eprintln!("[lane {lane}] {server}: sent !list"),
+        IrcEvent::Failed { server, reason } => {
+            eprintln!("[lane {lane}] {server}: gave up ({reason})")
+        }
+        IrcEvent::Raw {
+            server,
+            outgoing,
+            line,
+        } if verbose => {
+            eprintln!(
+                "  {server} {} {}",
+                if outgoing { "<<" } else { ">>" },
+                line.escape_debug()
+            )
+        }
+        IrcEvent::Raw { .. } => {}
+    }
+}
+
+/// Checks how an Xbins login can be reused. Each login appears to be good for
+/// exactly one FTP session (tested 2026-12-13); this keeps that checkable.
+async fn login_test(verbose: bool, reuse_after: &[u64]) -> Result<()> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut rx = rx;
+        while let Some(ev) = rx.recv().await {
+            print_irc(0, ev, verbose);
         }
     });
     let started = Instant::now();
-    let result = larnax_core::connect_xbins(&HandshakeOptions::default(), Some(tx)).await;
-    let conn = result?;
-    let login = &conn.login;
+    let conn = larnax_core::connect_xbins(&HandshakeOptions::default(), Some(tx)).await?;
+    let login = conn.login.clone();
     eprintln!(
-        "FTP ACCESS GRANTED: {}@{}:{} (password {}) in {:.1}s",
+        "FTP ACCESS GRANTED: {}@{}:{} in {:.1}s",
         login.user,
         login.host,
         login.port,
-        mask(&login.password),
         started.elapsed().as_secs_f64()
     );
-    Ok(conn)
+    if reuse_after.is_empty() {
+        conn.session.quit().await;
+        return Ok(());
+    }
+    let try_login = |label: String| {
+        let login = login.clone();
+        async move {
+            let r =
+                ftp::Session::connect(&login.host, login.port, &login.user, &login.password).await;
+            println!(
+                "{label}: {}",
+                match &r {
+                    Ok(_) => "accepted".to_string(),
+                    Err(e) => format!("refused ({e})"),
+                }
+            );
+            r.ok()
+        }
+    };
+    if let Some(s) = try_login("2nd session while 1st open, IRC online".into()).await {
+        s.quit().await;
+    }
+    conn.session.quit().await;
+    let started = Instant::now();
+    for &secs in reuse_after {
+        tokio::time::sleep(Duration::from_secs(secs).saturating_sub(started.elapsed())).await;
+        let label = format!(
+            "reuse {:>4}s after quitting FTP, IRC {}",
+            started.elapsed().as_secs(),
+            if conn.irc.is_online() {
+                "online"
+            } else {
+                "gone"
+            }
+        );
+        if let Some(s) = try_login(label).await {
+            s.quit().await;
+        }
+    }
+    drop(conn.irc);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    if let Some(s) = try_login("reuse 5s after leaving IRC".into()).await {
+        s.quit().await;
+    }
+    Ok(())
 }
 
 async fn crawl(
-    session: &mut ftp::Session,
+    engine: &Engine,
     root: &str,
     max_depth: Option<usize>,
     out: Option<PathBuf>,
@@ -241,7 +375,7 @@ async fn crawl(
     let (mut dirs, mut files, mut bytes, mut errors) = (0u64, 0u64, 0u64, 0u64);
     let mut queue = VecDeque::from([(root.to_string(), 0usize)]);
     while let Some((dir, depth)) = queue.pop_front() {
-        let entries = match session.list(&dir).await {
+        let entries = match engine.list(&dir).await {
             Ok(e) => e,
             Err(e) => {
                 errors += 1;
@@ -276,7 +410,7 @@ async fn crawl(
                 }
             }
         }
-        if dirs % 25 == 0 {
+        if dirs.is_multiple_of(25) {
             eprint!(
                 "\r{dirs} folders, {files} files, {} so far, {} folders queued   ",
                 human(bytes),
@@ -293,6 +427,15 @@ async fn crawl(
     Ok(())
 }
 
+fn short(path: &str) -> &str {
+    let n = path.chars().count();
+    if n <= 50 {
+        path
+    } else {
+        &path[path.char_indices().nth(n - 50).map_or(0, |(i, _)| i)..]
+    }
+}
+
 fn human(n: u64) -> String {
     const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
     let mut v = n as f64;
@@ -305,12 +448,5 @@ fn human(n: u64) -> String {
         format!("{n} B")
     } else {
         format!("{v:.1} {}", UNITS[i])
-    }
-}
-
-fn mask(s: &str) -> String {
-    match s.chars().count() {
-        0..=2 => "*".repeat(s.len()),
-        n => format!("{}{}", s.chars().next().unwrap(), "*".repeat(n - 1)),
     }
 }

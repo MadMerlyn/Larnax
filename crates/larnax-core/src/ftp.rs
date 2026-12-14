@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use suppaftp::tokio::AsyncFtpStream;
@@ -31,6 +32,35 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+impl Error {
+    /// True when the error says nothing about the file itself, only that the
+    /// connection is gone or unusable, so the session should be replaced.
+    pub fn is_connection_problem(&self) -> bool {
+        match self {
+            Error::Timeout | Error::LoginRejected => true,
+            Error::Ftp(
+                FtpError::ConnectionError(_)
+                | FtpError::BadResponse
+                | FtpError::DataConnectionAlreadyOpen,
+            ) => true,
+            Error::Ftp(FtpError::UnexpectedResponse(r)) => {
+                // 421 service closing, 425/426 data connection problems, 530 not logged in.
+                matches!(r.status.code(), 421 | 425 | 426 | 530)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// How a download ended without an error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Finished and checked: the file is in place.
+    Complete(u64),
+    /// Stopped on request; the `.part` file is kept for resuming.
+    Stopped,
+}
 
 async fn timed<T, E: Into<Error>>(f: impl Future<Output = std::result::Result<T, E>>) -> Result<T> {
     match timeout(IO_TIMEOUT, f).await {
@@ -111,15 +141,23 @@ impl Session {
         Ok(timed(self.ftp.size(remote)).await? as u64)
     }
 
+    /// Keeps an idle session from timing out.
+    pub async fn noop(&mut self) -> Result<()> {
+        timed(self.ftp.noop()).await
+    }
+
     /// Downloads `remote` to `local`, resuming from a previous partial
     /// download if there is one. Data goes to `<local>.part` and is renamed
     /// once the size has been checked. `progress` gets (bytes done, total).
+    /// Setting `stop` ends the transfer early (between chunks), keeping the
+    /// `.part` file, and leaves the session usable.
     pub async fn download(
         &mut self,
         remote: &str,
         local: &Path,
+        stop: &AtomicBool,
         mut progress: impl FnMut(u64, u64),
-    ) -> Result<u64> {
+    ) -> Result<Outcome> {
         let total = self.size(remote).await?;
         let part = part_path(local);
         if let Some(dir) = local.parent() {
@@ -155,6 +193,19 @@ impl Session {
             let mut done = offset;
             progress(done, total);
             loop {
+                if stop.load(Ordering::Relaxed) {
+                    file.flush().await?;
+                    drop(file);
+                    match timed(self.ftp.abort(stream)).await {
+                        Ok(()) => {}
+                        // Servers confirm ABOR with 226 or, like Xbins, 225;
+                        // suppaftp only accepts 226.
+                        Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
+                            if matches!(r.status.code(), 225 | 226) => {}
+                        Err(e) => return Err(e),
+                    }
+                    return Ok(Outcome::Stopped);
+                }
                 let n = match timeout(IO_TIMEOUT, stream.read(&mut buf)).await {
                     Ok(r) => r?,
                     Err(_) => return Err(Error::Timeout),
@@ -183,7 +234,7 @@ impl Session {
         }
         fs::rename(&part, local).await?;
         progress(total, total);
-        Ok(total)
+        Ok(Outcome::Complete(total))
     }
 
     pub async fn quit(mut self) {

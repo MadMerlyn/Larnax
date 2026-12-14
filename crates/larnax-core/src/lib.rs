@@ -1,6 +1,7 @@
 //! Larnax core: the Xbins IRC handshake, FTP access and transfers.
 //! The GUI and the command-line tool are thin layers over this crate.
 
+pub mod engine;
 pub mod ftp;
 pub mod irc;
 
