@@ -270,6 +270,7 @@ enum Command {
     ReadHead {
         at: Remote,
         path: String,
+        offset: u64,
         max: usize,
         reply: HeadReply,
     },
@@ -335,10 +336,23 @@ impl Engine {
         path: &str,
         max: usize,
     ) -> Result<Option<Vec<u8>>, String> {
+        self.read_range(at, path, 0, max).await
+    }
+
+    /// Like [`read_head`](Self::read_head), from `offset` on. `Ok(None)`
+    /// also when the server won't start partway through a file.
+    pub async fn read_range(
+        &self,
+        at: Remote,
+        path: &str,
+        offset: u64,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, String> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::ReadHead {
             at,
             path: path.to_string(),
+            offset,
             max,
             reply,
         });
@@ -433,6 +447,7 @@ enum Pending {
     },
     ReadHead {
         path: String,
+        offset: u64,
         max: usize,
         reply: HeadReply,
     },
@@ -764,14 +779,22 @@ impl Scheduler {
             Command::ReadHead {
                 at,
                 path,
+                offset,
                 max,
                 reply,
             } => {
                 if at == Remote::Xbins {
                     let _ = reply.send(Err("not read from Xbins".into()));
                 } else {
-                    self.pending
-                        .push_back((at, Pending::ReadHead { path, max, reply }));
+                    self.pending.push_back((
+                        at,
+                        Pending::ReadHead {
+                            path,
+                            offset,
+                            max,
+                            reply,
+                        },
+                    ));
                 }
             }
             Command::Enqueue {
@@ -1010,7 +1033,17 @@ impl Scheduler {
                 let _ = tx.send(match p {
                     Pending::List { path, reply } => Work::List { path, reply },
                     Pending::Op { op, reply } => Work::Op { op, reply },
-                    Pending::ReadHead { path, max, reply } => Work::ReadHead { path, max, reply },
+                    Pending::ReadHead {
+                        path,
+                        offset,
+                        max,
+                        reply,
+                    } => Work::ReadHead {
+                        path,
+                        offset,
+                        max,
+                        reply,
+                    },
                 });
                 continue;
             }
@@ -1703,6 +1736,7 @@ enum Work {
     },
     ReadHead {
         path: String,
+        offset: u64,
         max: usize,
         reply: HeadReply,
     },
@@ -1985,8 +2019,13 @@ async fn run_work(
             report(Report::BrowseDone { lane });
             gone
         }
-        Work::ReadHead { path, max, reply } => {
-            let r = session.read_head(&path, max).await;
+        Work::ReadHead {
+            path,
+            offset,
+            max,
+            reply,
+        } => {
+            let r = session.read_range(&path, offset, max).await;
             let gone = r.as_ref().is_err_and(lost);
             let _ = reply.send(r.map_err(|e| e.to_string()));
             report(Report::BrowseDone { lane });

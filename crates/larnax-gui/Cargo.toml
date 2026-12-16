@@ -17,7 +17,7 @@ directories = "6.0.0"
 eframe = "0.38.0"
 fastrand = "2.5.0"
 keyring = "4.2.0"
-larnax-core = { version = "0.2.1", path = "../larnax-core" }
+larnax-core = { version = "0.3.0", path = "../larnax-core" }
 rfd = "0.18.0"
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
 serde = { version = "1.0.230", features = ["derive"] }

@@ -64,12 +64,13 @@ impl Default for Settings {
             verify: true,
             raw_irc: false,
             show_log: false,
+            // Local folder on the left, Xbins on the right.
             panes: [
+                PaneSettings::default(),
                 PaneSettings {
                     endpoint: Endpoint::Xbins,
                     ..PaneSettings::default()
                 },
-                PaneSettings::default(),
             ],
             queue_height: 220.0,
         }
@@ -99,5 +100,17 @@ impl Settings {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_folder_left_xbins_right_by_default() {
+        let s = Settings::default();
+        assert_eq!(s.panes[0].endpoint, Endpoint::Local);
+        assert_eq!(s.panes[1].endpoint, Endpoint::Xbins);
     }
 }

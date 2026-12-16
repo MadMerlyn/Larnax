@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-cli"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-core"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "crc32fast",
  "directories",
@@ -2240,7 +2240,7 @@ dependencies = [
 
 [[package]]
 name = "larnax-gui"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "chrono",

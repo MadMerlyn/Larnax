@@ -66,6 +66,15 @@ enum Cmd {
         #[arg(long, default_value_t = 21)]
         port: u16,
     },
+    /// Show local XBE files' titles and title images. Doesn't use Xbins.
+    Xbe {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Save each decoded title image as raw RGBA in this folder
+        /// (`<file name>.<width>x<height>.rgba`).
+        #[arg(long)]
+        dump: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -80,6 +89,9 @@ async fn main() -> Result<()> {
 
     if let Cmd::Scan { port } = &cli.cmd {
         return scan(*port).await;
+    }
+    if let Cmd::Xbe { files, dump } = &cli.cmd {
+        return xbe_info(files, dump.as_deref());
     }
     if let Cmd::Login { reuse_after } = &cli.cmd {
         return login_test(cli.verbose, reuse_after).await;
@@ -96,7 +108,7 @@ async fn main() -> Result<()> {
     tokio::spawn(print_events(events, cli.verbose, jobs_tx));
 
     let result = match cli.cmd {
-        Cmd::Login { .. } | Cmd::Scan { .. } => unreachable!(),
+        Cmd::Login { .. } | Cmd::Scan { .. } | Cmd::Xbe { .. } => unreachable!(),
         Cmd::Ls { path } => ls(&engine, &path).await,
         Cmd::Get {
             remote,
@@ -497,5 +509,56 @@ async fn scan(port: u16) -> Result<()> {
         found.len(),
         start.elapsed().as_secs_f64()
     );
+    Ok(())
+}
+
+fn xbe_info(files: &[PathBuf], dump: Option<&std::path::Path>) -> Result<()> {
+    use larnax_core::xbe;
+    for path in files {
+        let data = std::fs::read(path).with_context(|| path.display().to_string())?;
+        let head = &data[..data.len().min(xbe::HEAD_BYTES)];
+        let Some(info) = xbe::parse(head) else {
+            println!(
+                "{}: not an XBE (or its certificate is past the head)",
+                path.display()
+            );
+            continue;
+        };
+        let image = match info.image {
+            None => "no title image".to_string(),
+            Some(span) => {
+                let start = span.offset as usize;
+                let bytes = data.get(start..start + span.len as usize);
+                let magic = bytes
+                    .and_then(|b| b.get(..4))
+                    .map(|m| String::from_utf8_lossy(m).into_owned())
+                    .unwrap_or_default();
+                match bytes.and_then(xbe::decode_image) {
+                    Some(icon) => {
+                        if let Some(dir) = dump {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let out =
+                                dir.join(format!("{name}.{}x{}.rgba", icon.width, icon.height));
+                            std::fs::write(&out, &icon.rgba)?;
+                        }
+                        format!("image {}x{} ({magic})", icon.width, icon.height)
+                    }
+                    None => format!(
+                        "image at {:#x}, {} bytes, not decoded ({magic:?})",
+                        span.offset, span.len
+                    ),
+                }
+            }
+        };
+        println!(
+            "{}: \"{}\" {} · {image}",
+            path.display(),
+            info.title,
+            info.title_id_text()
+        );
+    }
     Ok(())
 }

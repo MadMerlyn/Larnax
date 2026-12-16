@@ -7,7 +7,7 @@ use std::time::{Instant, SystemTime};
 
 use eframe::egui::{
     self, Align, Align2, Color32, Id, Layout, Pos2, Rect, ScrollArea, Sense, Stroke, StrokeKind,
-    TextEdit, UiBuilder, vec2,
+    TextEdit, TextureHandle, UiBuilder, vec2,
 };
 use larnax_core::engine::{Remote, ServerId};
 use larnax_core::fatx;
@@ -19,6 +19,9 @@ use crate::rain::{self, MotionPolicy, Rain};
 use crate::theme;
 
 pub const ROW_H: f32 = 22.0;
+/// A program icon's size in a row, and in its tooltip.
+const ICON_ROW: f32 = 16.0;
+const ICON_TIP: f32 = 96.0;
 const DECODE_SECS: f64 = 0.35;
 const FALL_SECS: f64 = 0.7;
 pub const GLITCH_SECS: f64 = 0.45;
@@ -101,6 +104,8 @@ pub struct Pane {
     /// Program titles read from XBEs, by row name: a folder's
     /// `default.xbe`, or the `.xbe` file itself.
     pub titles: HashMap<String, XbeInfo>,
+    /// Program icons (XBE title images), by row name like `titles`.
+    pub icons: HashMap<String, ProgramIcon>,
     decode_start: f64,
     glitch_until: f64,
     /// Names deleted a moment ago, still falling away: (name, start time).
@@ -134,6 +139,7 @@ impl Pane {
             scroll_to_selected: false,
             fatx_target: None,
             titles: HashMap::new(),
+            icons: HashMap::new(),
             decode_start: f64::NEG_INFINITY,
             glitch_until: f64::NEG_INFINITY,
             dying: Vec::new(),
@@ -269,6 +275,7 @@ impl Pane {
         sort_rows(&mut rows);
         self.rows = rows;
         self.titles.clear();
+        self.icons.clear();
         self.marked
             .retain(|m| self.rows.iter().any(|r| &r.name == m));
         self.loading = None;
@@ -630,7 +637,15 @@ impl Pane {
                     {
                         tip.push(format!("{why}: becomes {} on {target}", fatx::name(name)));
                     }
-                    if !tip.is_empty() {
+                    if let Some(icon) = self.icons.get(name) {
+                        let large = icon.large.id();
+                        resp.on_hover_ui(|ui| {
+                            ui.image((large, vec2(ICON_TIP, ICON_TIP)));
+                            for line in &tip {
+                                ui.label(line);
+                            }
+                        });
+                    } else if !tip.is_empty() {
                         resp.on_hover_text(tip.join(
                             "
 ",
@@ -741,7 +756,29 @@ impl Pane {
             font.clone(),
             fg,
         );
-        // The program's title, dimmed, after the name.
+        // The program's icon and title, dimmed, after the name.
+        let mut after = drawn.right() + 16.0;
+        if let Item::Row(i) = item
+            && let Some(icon) = self.icons.get(&self.rows[i].name)
+        {
+            let at = Rect::from_center_size(
+                Pos2::new(after + ICON_ROW / 2.0, rect.center().y),
+                vec2(ICON_ROW, ICON_ROW),
+            );
+            // Fades in with the names decoding.
+            let alpha = if motion.effects {
+                progress.clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            name_clip.image(
+                icon.small.id(),
+                at,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE.gamma_multiply(alpha),
+            );
+            after = at.right() + 8.0;
+        }
         if let Item::Row(i) = item
             && let Some(t) = self.titles.get(&self.rows[i].name)
             && !t.title.is_empty()
@@ -752,7 +789,7 @@ impl Pane {
                 t.title.clone()
             };
             name_clip.text(
-                Pos2::new(drawn.right() + 16.0, rect.center().y),
+                Pos2::new(after, rect.center().y),
                 Align2::LEFT_CENTER,
                 title,
                 font.clone(),
@@ -773,6 +810,31 @@ impl Pane {
             font,
             if selected { fg } else { theme::p().dim },
         );
+    }
+}
+
+/// An XBE's title image as textures: shrunk for rows, full for tooltips.
+#[derive(Clone)]
+pub struct ProgramIcon {
+    pub small: TextureHandle,
+    pub large: TextureHandle,
+}
+
+impl ProgramIcon {
+    pub fn new(ctx: &egui::Context, name: &str, icon: &larnax_core::xbe::Icon) -> Self {
+        let texture = |tag: &str, i: &larnax_core::xbe::Icon| {
+            ctx.load_texture(
+                format!("xbe-icon:{tag}:{name}"),
+                egui::ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.rgba),
+                egui::TextureOptions::LINEAR,
+            )
+        };
+        // Twice the row size, so linear filtering averages it cleanly.
+        let small = larnax_core::xbe::shrink(icon, (ICON_ROW * 2.0) as usize);
+        Self {
+            small: texture("small", &small),
+            large: texture("large", icon),
+        }
     }
 }
 

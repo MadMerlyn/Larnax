@@ -22,7 +22,7 @@ use larnax_core::lan;
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
-use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, Row};
+use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, ProgramIcon, Row};
 use crate::rain::{self, Motion, MotionPolicy, Rain};
 use crate::servers;
 use crate::settings::{PaneSettings, Settings};
@@ -62,6 +62,14 @@ enum Msg {
         key: TitleKey,
         row: String,
         info: Option<XbeInfo>,
+    },
+    /// An XBE's title image was read (or couldn't be) for a pane's row.
+    Icon {
+        pane: usize,
+        epoch: u64,
+        key: TitleKey,
+        row: String,
+        icon: Option<xbe::Icon>,
     },
     /// The LAN scan for FTP servers finished.
     Scanned(Result<Vec<lan::Found>, String>),
@@ -216,6 +224,8 @@ pub struct App {
     xbins_cache: HashMap<String, (Vec<Row>, Instant)>,
     /// XBE titles read so far; `None` where there was no XBE.
     titles: HashMap<TitleKey, Option<XbeInfo>>,
+    /// XBE title images read so far; `None` where there was none usable.
+    icons: HashMap<TitleKey, Option<ProgramIcon>>,
     /// Bumped whenever a pane's listing changes, so a title read for the
     /// old listing stops.
     title_gen: [Arc<AtomicU64>; 2],
@@ -298,6 +308,11 @@ impl App {
             )
         };
         let panes = [make(&settings.panes[0]), make(&settings.panes[1])];
+        // Start on the Xbins pane, where downloads are picked.
+        let active = panes
+            .iter()
+            .position(|p| p.endpoint == Endpoint::Xbins)
+            .unwrap_or(0);
         let wants_xbins = panes.iter().any(|p| p.endpoint == Endpoint::Xbins);
         let overlay = wants_xbins.then(|| Overlay {
             rain: Rain::new(16.0),
@@ -319,13 +334,14 @@ impl App {
             servers,
             system_reduce: rain::system_reduce_motion(),
             panes,
-            active: 0,
+            active,
             jobs: BTreeMap::new(),
             lanes: Vec::new(),
             paused: false,
             log: VecDeque::new(),
             xbins_cache: HashMap::new(),
             titles: HashMap::new(),
+            icons: HashMap::new(),
             title_gen: Default::default(),
             header_rain: Rain::new(14.0),
             header_glitch_until: f64::NEG_INFINITY,
@@ -428,6 +444,8 @@ impl App {
             let place = Some(at.clone());
             self.titles
                 .retain(|(p, k), _| *p != place || !k.starts_with(&inside));
+            self.icons
+                .retain(|(p, k), _| *p != place || !k.starts_with(&inside));
         }
         if !force
             && at == Remote::Xbins
@@ -498,16 +516,26 @@ impl App {
             })
             .collect();
         let mut todo = Vec::new();
+        // Known titles whose icons are still to read: (row, path, where).
+        let mut icon_todo = Vec::new();
         for (row, path) in wanted {
-            match self.titles.get(&(place.clone(), path.clone())) {
+            let key = (place.clone(), path.clone());
+            match self.titles.get(&key) {
                 Some(Some(info)) => {
-                    self.panes[pane].titles.insert(row, info.clone());
+                    self.panes[pane].titles.insert(row.clone(), info.clone());
+                    match (self.icons.get(&key), info.image) {
+                        (Some(Some(icon)), _) => {
+                            self.panes[pane].icons.insert(row, icon.clone());
+                        }
+                        (None, Some(span)) => icon_todo.push((row, path, span)),
+                        _ => {}
+                    }
                 }
                 Some(None) => {}
                 None => todo.push((row, path)),
             }
         }
-        if todo.is_empty() {
+        if todo.is_empty() && icon_todo.is_empty() {
             return;
         }
         let current = self.title_gen[pane].clone();
@@ -515,6 +543,8 @@ impl App {
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
         self.rt.spawn(async move {
+            // Titles first, for the whole listing; then the icons, which
+            // are a second, larger read each.
             for (row, path) in todo {
                 if current.load(Ordering::Relaxed) != epoch {
                     return;
@@ -536,12 +566,47 @@ impl App {
                     }
                 };
                 let info = head.as_deref().and_then(xbe::parse);
+                if let Some(span) = info.as_ref().and_then(|i| i.image) {
+                    icon_todo.push((row.clone(), path.clone(), span));
+                }
                 let _ = tx.send(Msg::Title {
                     pane,
                     epoch,
                     key: (place.clone(), path),
                     row,
                     info,
+                });
+                ctx.request_repaint();
+            }
+            for (row, path, span) in icon_todo {
+                if current.load(Ordering::Relaxed) != epoch {
+                    return;
+                }
+                let data = match &place {
+                    Some(at) => {
+                        match engine
+                            .read_range(at.clone(), &path, span.offset, span.len as usize)
+                            .await
+                        {
+                            Ok(d) => d,
+                            Err(_) => return,
+                        }
+                    }
+                    None => {
+                        let p = path.clone();
+                        tokio::task::spawn_blocking(move || read_local_range(&p, span))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                };
+                let icon = data.as_deref().and_then(xbe::decode_image);
+                let _ = tx.send(Msg::Icon {
+                    pane,
+                    epoch,
+                    key: (place.clone(), path),
+                    row,
+                    icon,
                 });
                 ctx.request_repaint();
             }
@@ -584,6 +649,8 @@ impl App {
                 if let Some(d) = &dir {
                     let inside = d.join("").to_string_lossy().into_owned();
                     self.titles
+                        .retain(|(p, k), _| p.is_some() || !k.starts_with(&inside));
+                    self.icons
                         .retain(|(p, k), _| p.is_some() || !k.starts_with(&inside));
                 }
                 self.load_local(pane, dir, keep);
@@ -693,6 +760,21 @@ impl App {
                         self.panes[pane].titles.insert(row, info.clone());
                     }
                     self.titles.insert(key, info);
+                }
+                Msg::Icon {
+                    pane,
+                    epoch,
+                    key,
+                    row,
+                    icon,
+                } => {
+                    let icon = icon.map(|i| ProgramIcon::new(&self.ctx, &key.1, &i));
+                    if self.title_gen[pane].load(Ordering::Relaxed) == epoch
+                        && let Some(icon) = &icon
+                    {
+                        self.panes[pane].icons.insert(row, icon.clone());
+                    }
+                    self.icons.insert(key, icon);
                 }
                 Msg::Scanned(result) => {
                     if let Some(Dialog::Servers {
@@ -2753,6 +2835,16 @@ fn read_local_head(path: &str) -> Option<Vec<u8>> {
         .take(xbe::HEAD_BYTES as u64)
         .read_to_end(&mut data)
         .ok()?;
+    Some(data)
+}
+
+/// A run of bytes from a local file, if it can be read.
+fn read_local_range(path: &str, span: xbe::Span) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(span.offset)).ok()?;
+    let mut data = Vec::with_capacity(span.len as usize);
+    file.take(span.len as u64).read_to_end(&mut data).ok()?;
     Some(data)
 }
 

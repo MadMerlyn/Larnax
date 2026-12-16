@@ -68,6 +68,7 @@ This is the part least tested so far, so please be thorough. Back up anything im
 - [ ] Browse into E:\\Apps (or E:\\Games): app folders show their real titles, dimmed, next to their names, filling in over a second or two. Hovering shows the title ID. Typing part of a title in the filter finds the folder.
 - [ ] Browsing into another folder while titles are still filling in isn't held up.
 - [ ] The same on your PC: a local folder of Xbox apps shows titles too.
+- [ ] Apps with a title image show it as a small icon between the name and the title, once the titles are in. Hovering shows it large. Apps without one (much homebrew) just show the title. Say if an icon looks wrong (garbled, wrong colours, upside down), and which app it was.
 
 ## Checksums
 

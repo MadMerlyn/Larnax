@@ -431,7 +431,8 @@ async fn reads_xbe_titles_from_the_start_of_files() {
     let dir = scratch("xbe");
     // A 2 MB "XBE": the title in the headers, then filler, so reading the
     // head has to stop a transfer part-way.
-    let mut data = larnax_core::xbe::sample("Halo 2", 0x4D53_0064);
+    let image = larnax_core::xbe::sample_xpr(128, 128, [0x10, 0x7C, 0x10], false);
+    let mut data = larnax_core::xbe::sample_with_image("Halo 2", 0x4D53_0064, Some(&image));
     data.resize(2_000_000, 0x5A);
     let src = dir.join("default.xbe");
     std::fs::write(&src, &data).unwrap();
@@ -451,7 +452,18 @@ async fn reads_xbe_titles_from_the_start_of_files() {
         .unwrap()
         .unwrap();
     assert_eq!(head.len(), larnax_core::xbe::HEAD_BYTES);
-    assert_eq!(larnax_core::xbe::parse(&head).unwrap().title, "Halo 2");
+    let info = larnax_core::xbe::parse(&head).unwrap();
+    assert_eq!(info.title, "Halo 2");
+    // The title image, read from partway in (REST), then aborted.
+    let span = info.image.unwrap();
+    let img = s
+        .read_range(&remote, span.offset, span.len as usize)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(img, image);
+    let icon = larnax_core::xbe::decode_image(&img).unwrap();
+    assert_eq!((icon.width, icon.height), (128, 128));
     // Shorter than asked for: the whole file.
     let head = s.read_head(&tiny, 16 * 1024).await.unwrap().unwrap();
     assert_eq!(head.len(), 0x1000);
@@ -488,6 +500,12 @@ async fn reads_xbe_titles_from_the_start_of_files() {
             .unwrap()
             .unwrap();
         assert_eq!(larnax_core::xbe::parse(&head).unwrap().title, "Halo 2");
+        let img = engine
+            .read_range(at.clone(), &remote, 0x2000, image.len())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(img, image);
     }
     assert!(engine.read_head(Remote::Xbins, "/x.xbe", 16).await.is_err());
     engine

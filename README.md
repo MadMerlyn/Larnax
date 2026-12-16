@@ -25,7 +25,7 @@ lists what to try and how to report problems.
 
 - Automatic Xbins login through EFnet `#xbins` (no IRC client needed)
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
-- Finds Xboxes on your network, and shows programs' real titles from their XBE files
+- Finds Xboxes on your network, and shows programs' real titles and icons from their XBE files
 - Checks downloads against .sfv, .md5 and .sha files
 - A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
@@ -72,8 +72,10 @@ form (with the usual `xbox`/`xbox` login), and nothing is saved until you press 
 
 On an Xbox, and in local folders, programs show their real titles next to their names: a
 folder's `default.xbe`, or any `.xbe` file, is read for the title stored inside it (hover for
-the title ID). Only the first 16 KB of each file is read, one at a time in the background, and
-never from Xbins. The filter matches titles as well as names.
+the title ID). Programs with a title image show it as a small icon, and hovering shows it large.
+Only the first 16 KB of each file is read, plus the image itself where there is one (usually
+under 10 KB), one at a time in the background, and never from Xbins. The filter matches titles
+as well as names.
 
 Three looks, chosen in Setup: **Dark** (phosphor green on black), **Paper** (green ink on
 off-white) and **LCD** (dark ink on a handheld-style grey-green screen), or **System**, which

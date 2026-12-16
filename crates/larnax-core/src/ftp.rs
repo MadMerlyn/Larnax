@@ -150,6 +150,27 @@ impl Session {
     /// Reads up to `max` bytes from the start of `remote`, then stops the
     /// transfer. `None` means the server says there is no such file.
     pub async fn read_head(&mut self, remote: &str, max: usize) -> Result<Option<Vec<u8>>> {
+        self.read_range(remote, 0, max).await
+    }
+
+    /// Reads up to `max` bytes of `remote` from `offset` on (REST, RETR,
+    /// then ABOR once enough has come). `None` means the server has no
+    /// such file, or won't start partway through one.
+    pub async fn read_range(
+        &mut self,
+        remote: &str,
+        offset: u64,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>> {
+        if offset > 0 {
+            match timed(self.ftp.resume_transfer(offset as usize)).await {
+                Ok(()) => {}
+                Err(Error::Ftp(FtpError::UnexpectedResponse(r))) if r.status.code() >= 500 => {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            }
+        }
         let mut stream = match timed(self.ftp.retr_as_stream(remote)).await {
             Ok(s) => s,
             // 550 not found / not a file, 450 unavailable, 553 bad name.
