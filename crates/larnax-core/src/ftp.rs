@@ -195,14 +195,44 @@ impl Session {
             }
             data.extend_from_slice(&buf[..n]);
         }
+        // Enough. If the file ends right here (an XBE's title image is
+        // usually its last section), finish normally: nothing to abort.
+        let more = match timeout(IO_TIMEOUT, stream.read(&mut buf[..1])).await {
+            Ok(r) => r?,
+            Err(_) => return Err(Error::Timeout),
+        };
+        if more == 0 {
+            timed(stream.finish()).await?;
+            return Ok(Some(data));
+        }
         match timed(self.ftp.abort(stream)).await {
             Ok(()) => {}
+            // Xbins answers ABOR with a lone 225.
             Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
                 if matches!(r.status.code(), 225 | 226) => {}
             // The control connection may be out of step now: replace it.
             Err(_) => return Err(Error::Ftp(FtpError::BadResponse)),
         }
+        self.resync().await?;
         Ok(Some(data))
+    }
+
+    /// Brings the control connection back in step after an ABOR. A server
+    /// that had already sent the whole file (it sat in network buffers)
+    /// answers with two replies, "226 complete" and then "225 nothing to
+    /// abort"; `abort` reads only the first. So: NOOP, and if what comes
+    /// back is that leftover reply, the NOOP's own "200" is still to read.
+    async fn resync(&mut self) -> Result<()> {
+        match timed(self.ftp.noop()).await {
+            Ok(()) => Ok(()),
+            Err(Error::Ftp(FtpError::UnexpectedResponse(r)))
+                if matches!(r.status.code(), 225 | 226) =>
+            {
+                timed(self.ftp.read_response(Status::CommandOk)).await?;
+                Ok(())
+            }
+            Err(_) => Err(Error::Ftp(FtpError::BadResponse)),
+        }
     }
 
     /// Keeps an idle session from timing out.

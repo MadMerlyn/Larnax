@@ -464,6 +464,48 @@ async fn reads_xbe_titles_from_the_start_of_files() {
     assert_eq!(img, image);
     let icon = larnax_core::xbe::decode_image(&img).unwrap();
     assert_eq!((icon.width, icon.height), (128, 128));
+    // In a real XBE the image is the last thing in the file, so reading it
+    // reaches the end and the server finishes the transfer itself: there's
+    // nothing left to abort, and the session must stay in step.
+    let end = dir.join("end.xbe");
+    let at_end = larnax_core::xbe::sample_with_image("End", 2, Some(&image));
+    std::fs::write(&end, &at_end).unwrap();
+    let end_remote = format!("{base}/END/default.xbe");
+    s.upload(&end, &end_remote, &stop, |_, _| {}).await.unwrap();
+    for _ in 0..3 {
+        let span = larnax_core::xbe::parse(&at_end).unwrap().image.unwrap();
+        let img = s
+            .read_range(&end_remote, span.offset, span.len as usize)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(img, image);
+    }
+    // Likewise a head read of a file exactly as long as asked for.
+    let exact = s
+        .read_head(&end_remote, at_end.len())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(exact.len(), at_end.len());
+    // A little padding after the image: the server sends it all at once and
+    // has finished before the ABOR arrives, so it answers twice.
+    let padded = dir.join("padded.xbe");
+    let mut with_pad = at_end.clone();
+    with_pad.extend(std::iter::repeat_n(0u8, 3000));
+    std::fs::write(&padded, &with_pad).unwrap();
+    let padded_remote = format!("{base}/PAD/default.xbe");
+    s.upload(&padded, &padded_remote, &stop, |_, _| {})
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        let img = s
+            .read_range(&padded_remote, 0x2000, image.len())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(img, image);
+    }
     // Shorter than asked for: the whole file.
     let head = s.read_head(&tiny, 16 * 1024).await.unwrap().unwrap();
     assert_eq!(head.len(), 0x1000);
@@ -474,7 +516,7 @@ async fn reads_xbe_titles_from_the_start_of_files() {
             .is_none()
     );
     // The session is still in step after the aborted transfer.
-    assert_eq!(s.list(&base).await.unwrap().len(), 2);
+    assert_eq!(s.list(&base).await.unwrap().len(), 4);
     s.quit().await;
 
     // Through the engine (the server's browse lane).
