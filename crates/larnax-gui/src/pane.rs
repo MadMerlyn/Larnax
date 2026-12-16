@@ -184,7 +184,7 @@ impl Pane {
             Endpoint::Xbins | Endpoint::Ftp(_) => self.remote_path(),
             Endpoint::Local => match &self.local_path {
                 Some(p) => p.display().to_string(),
-                None if cfg!(windows) => "THIS PC".into(),
+                None if cfg!(windows) => t!("pane-this-pc"),
                 None => "/".into(),
             },
         }
@@ -376,7 +376,7 @@ impl Pane {
                 ui.menu_button(egui::RichText::new(label).color(theme::p().bright), |ui| {
                     let mut choices = vec![
                         (Endpoint::Xbins, "XBINS".to_string()),
-                        (Endpoint::Local, "LOCAL".to_string()),
+                        (Endpoint::Local, t!("pane-local")),
                     ];
                     choices.extend(
                         menu.servers
@@ -390,24 +390,27 @@ impl Pane {
                         }
                     }
                     ui.separator();
-                    if ui.button("+ ADD FTP SERVER").clicked() {
+                    if ui.button(t!("pane-add-server")).clicked() {
                         actions.push(PaneAction::AddServer);
                         ui.close();
                     }
-                    if !menu.servers.is_empty() && ui.button("MANAGE SERVERS").clicked() {
+                    if !menu.servers.is_empty() && ui.button(t!("pane-manage-servers")).clicked() {
                         actions.push(PaneAction::ManageServers);
                         ui.close();
                     }
                 });
                 if self.endpoint == Endpoint::Local
-                    && ui.button("…").on_hover_text("Choose a folder").clicked()
+                    && ui
+                        .button("…")
+                        .on_hover_text(t!("pane-choose-folder"))
+                        .clicked()
                 {
                     actions.push(PaneAction::PickFolder);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let edit = TextEdit::singleline(&mut self.filter)
                         .id(Id::unique(("filter", id)))
-                        .hint_text(egui::RichText::new("filter").color(theme::p().dim))
+                        .hint_text(egui::RichText::new(t!("pane-filter")).color(theme::p().dim))
                         .desired_width(120.0)
                         .text_color(theme::p().green);
                     let r = ui.add(edit);
@@ -470,21 +473,21 @@ impl Pane {
         painter.text(
             Pos2::new(cols.name.left(), head.center().y),
             Align2::LEFT_CENTER,
-            "NAME ▲",
+            format!("{} ▲", t!("pane-col-name")),
             small.clone(),
             theme::p().dim,
         );
         painter.text(
             Pos2::new(cols.size.right(), head.center().y),
             Align2::RIGHT_CENTER,
-            "SIZE",
+            t!("pane-col-size"),
             small.clone(),
             theme::p().dim,
         );
         painter.text(
             Pos2::new(cols.date.left(), head.center().y),
             Align2::LEFT_CENTER,
-            "DATE",
+            t!("pane-col-date"),
             small,
             theme::p().dim,
         );
@@ -502,7 +505,7 @@ impl Pane {
                 }
                 self.rain.paint(&painter, list, 0.55 * motion.strength);
             }
-            let msg = format!("LISTING {path}");
+            let msg = t!("pane-listing", path = path.clone());
             let t = ((now % 1.2) / 1.2) as f32;
             let text = if motion.effects {
                 rain::decode(&msg, t * 1.6)
@@ -555,24 +558,26 @@ impl Pane {
 
     fn footer(&self) -> String {
         let n = self.rows.len();
-        let mut s = format!("{n} item{}", if n == 1 { "" } else { "s" });
+        let mut s = t!("pane-items", n = n);
         if !self.marked.is_empty() {
-            s += &format!(" · {} marked", self.marked.len());
+            s += &format!(" · {}", t!("pane-marked", n = self.marked.len()));
         }
         if !self.filter.is_empty() {
-            s += &format!(" · {} shown", self.visible().len());
+            s += &format!(" · {}", t!("pane-shown", n = self.visible().len()));
         }
         match self.endpoint {
             Endpoint::Ftp(_) => {}
             Endpoint::Xbins => {
-                s += " · read-only";
-                if let Some(t) = self.listed_at {
-                    let secs = t.elapsed().as_secs();
-                    s += &if secs < 60 {
-                        " · listed just now".to_string()
+                s += &format!(" · {}", t!("pane-read-only"));
+                if let Some(at) = self.listed_at {
+                    let secs = at.elapsed().as_secs();
+                    let listed = if secs < 60 {
+                        t!("pane-listed-now")
                     } else {
-                        format!(" · listed {}m ago", secs / 60)
+                        let minutes: u64 = secs / 60;
+                        t!("pane-listed-ago", minutes = minutes)
                     };
+                    s += &format!(" · {listed}");
                 }
             }
             Endpoint::Local => {}
@@ -630,12 +635,21 @@ impl Pane {
                     let name = &self.rows[i].name;
                     let mut tip = Vec::new();
                     if let Some(t) = self.titles.get(name) {
-                        tip.push(format!("{} · title ID {}", t.title, t.title_id_text()));
+                        tip.push(t!(
+                            "pane-title-id",
+                            title = t.title.clone(),
+                            id = t.title_id_text()
+                        ));
                     }
                     if let Some(target) = &self.fatx_target
                         && let Some(why) = fatx::problem(name)
                     {
-                        tip.push(format!("{why}: becomes {} on {target}", fatx::name(name)));
+                        tip.push(t!(
+                            "pane-fatx-becomes",
+                            why = why.to_string(),
+                            name = fatx::name(name),
+                            target = target.clone()
+                        ));
                     }
                     if let Some(icon) = self.icons.get(name) {
                         let large = icon.large.id();
@@ -956,7 +970,7 @@ impl EndpointMenu {
     pub fn label(&self, e: &Endpoint) -> String {
         match e {
             Endpoint::Xbins => "XBINS".into(),
-            Endpoint::Local => "LOCAL".into(),
+            Endpoint::Local => t!("pane-local"),
             Endpoint::Ftp(id) => self
                 .servers
                 .iter()

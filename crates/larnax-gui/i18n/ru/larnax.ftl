@@ -1,0 +1,185 @@
+# Larnax: Русский. Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Панель
+key-rename = Переимен.
+key-copy = Копировать
+key-mkdir = MkDir
+key-delete = Удалить
+key-filter = Фильтр
+key-log = Журнал
+key-setup = Настройки
+key-quit = Выход
+
+## Connect screen (shown in capitals)
+
+connect-motto = Открой ларец. Прими безумие.
+connect-reaching = запрашиваю у EFnet доступ к Xbins
+connect-dialing = звоню на { $server }
+connect-answered = { $server } ответил ({ $seconds }s)
+connect-registered = зарегистрирован на { $server } как { $nick }
+connect-joined = вошёл в #xbins на { $server }
+connect-asked = попросил бота о доступе на { $server }
+connect-logged-in = вход выполнен как { $user }
+connect-failed = не удалось подключиться: { $error }
+connect-listing-failed = не удалось получить список: { $error }
+connect-open = ларец открыт
+connect-retrying = пробую снова
+connect-hint = Esc или щелчок — пропустить · соединение продолжается
+connect-hint-failed = R — повторить · Esc или щелчок — пропустить
+
+## Header
+
+status-online = XBINS В СЕТИ
+status-connecting = ПОДКЛЮЧЕНИЕ
+status-error = ОШИБКА XBINS
+status-off = XBINS ВЫКЛ.
+status-paused = ПАУЗА
+
+## Panes
+
+pane-local = ЛОКАЛЬНО
+pane-this-pc = ЭТОТ КОМПЬЮТЕР
+pane-add-server = + ДОБАВИТЬ FTP-СЕРВЕР
+pane-manage-servers = УПРАВЛЕНИЕ СЕРВЕРАМИ
+pane-choose-folder = Выбрать папку
+pane-filter = фильтр
+pane-col-name = ИМЯ
+pane-col-size = РАЗМЕР
+pane-col-date = ДАТА
+pane-listing = ЧТЕНИЕ { $path }
+pane-items =
+    { $n ->
+        [one] { $n } элемент
+        [few] { $n } элемента
+       *[other] { $n } элементов
+    }
+pane-marked = отмечено: { $n }
+pane-shown = показано: { $n }
+pane-read-only = только чтение
+pane-listed-now = обновлено только что
+pane-listed-ago = обновлено { $minutes } мин назад
+pane-title-id = { $title } · ID игры { $id }
+pane-fatx-becomes = { $why }: на { $target } станет { $name }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 копирует его в другую панель
+hint-open-file = пока файлы открываются через файловый менеджер
+why-xbins-read-only = Xbins доступен только для чтения
+why-pick-folder = сначала выберите папку
+why-local-to-local = Larnax пока не копирует между локальными папками
+why-open-folders = сначала откройте папку в обеих панелях
+queued-items =
+    { $n ->
+        [one] в очередь добавлен { $n } элемент → { $target }
+        [few] в очередь добавлено { $n } элемента → { $target }
+       *[other] в очередь добавлено { $n } элементов → { $target }
+    }
+password-not-saved = пароль не сохранён: { $error }
+
+## Queue
+
+queue-title = ОЧЕРЕДЬ
+queue-summary = активно { $active } · ждёт { $waiting } · повтор { $retrying } · ошибок { $failed } · готово { $done }
+queue-log = ЖУРНАЛ
+queue-clear-done = УБРАТЬ ГОТОВЫЕ
+queue-retry-failed = ПОВТОРИТЬ ОШИБКИ
+queue-pause-all = ПАУЗА
+queue-resume-all = ПРОДОЛЖИТЬ
+queue-empty = очередь пуста · выберите что-нибудь на Xbins и нажмите F5
+queue-cancel = Отменить
+
+job-active = АКТИВНО
+job-check = ПРОВЕРКА
+job-unpack = РАСПАКОВКА
+job-wait = ОЖИДАНИЕ
+job-retry = ПОВТОР
+job-failed = ОШИБКА
+job-done = ГОТОВО
+job-cancelled = ОТМЕНА
+
+job-listing = чтение папки
+job-checking = проверка суммы
+job-unpacking = распаковка
+job-unpacking-size = распаковка { $size }
+job-eta = осталось { $time }
+job-queued = в очереди
+job-attempt = попытка { $attempt }/{ $max } через { $seconds }s
+job-folder-queued = папка в очереди
+job-done-size = готово { $size }
+job-cancelled-info = отменено
+job-renamed = ⚠ FATX: сохранено как { $name }
+job-checked = Проверено: { $how }
+job-checksum-failed = Контрольная сумма: { $why }
+
+## Dialogs
+
+dialog-mkdir = НОВАЯ ПАПКА
+dialog-make = СОЗДАТЬ
+dialog-rename = ПЕРЕИМЕНОВАТЬ
+dialog-delete = УДАЛИТЬ
+dialog-delete-items =
+    { $n ->
+        [one] { $n } элемент
+        [few] { $n } элемента
+       *[other] { $n } элементов
+    }
+dialog-delete-confirm = Удалить { $what }? Папки удаляются вместе со всем содержимым.
+dialog-cancel = ОТМЕНА
+dialog-close = ЗАКРЫТЬ
+dialog-save = СОХРАНИТЬ
+
+## Setup
+
+setup-title = НАСТРОЙКИ
+setup-language = ЯЗЫК
+setup-language-system = СИСТЕМНЫЙ
+setup-language-note = Переводы новые: исправления приветствуются на GitHub.
+setup-theme = ТЕМА
+theme-dark = ТЁМНАЯ
+theme-paper = БУМАГА
+theme-lcd = LCD
+theme-system = СИСТЕМНАЯ
+setup-motion = АНИМАЦИЯ
+motion-full = ПОЛНАЯ
+motion-subtle = СДЕРЖАННАЯ
+motion-off = ВЫКЛ.
+setup-reduce-motion = В системе отключены анимации, поэтому дождь стоит на месте.
+setup-sound = Звук модема на экране подключения
+setup-test = ПРОВЕРИТЬ
+setup-archives = АРХИВЫ
+setup-extract = Распаковывать zip, 7z и rar после загрузки
+setup-delete-archives = Затем удалять архив (загрузки на этот компьютер)
+setup-checksums = КОНТРОЛЬНЫЕ СУММЫ
+setup-verify = Проверять загрузки по файлам .sfv, .md5 и .sha рядом с ними
+setup-rar-tool = Файлы RAR открываются через { $tool }
+setup-rar-missing = Для файлов RAR нужен установленный 7-Zip или WinRAR
+setup-raw-irc = Показывать сырые строки IRC в журнале
+
+## FTP servers
+
+servers-title = FTP-СЕРВЕРЫ
+servers-none = Серверов пока нет.
+servers-edit = ИЗМЕНИТЬ
+servers-delete = УДАЛИТЬ
+servers-add = + ДОБАВИТЬ
+server-add-title = ДОБАВИТЬ FTP-СЕРВЕР
+server-edit-title = ИЗМЕНИТЬ FTP-СЕРВЕР
+server-name = ИМЯ
+server-address = АДРЕС
+server-port = ПОРТ
+server-user = ПОЛЬЗОВАТЕЛЬ
+server-password = ПАРОЛЬ
+server-default-name = Мой Xbox
+server-fatx = Xbox (FATX): имена при копировании сюда укладываются в 42 символа
+server-help = Xbox с софтмодом обычно принимает пользователя xbox и пароль xbox. Пароль хранится в системной связке ключей.
+server-error-address = не указан адрес
+server-error-port = порт должен быть числом от 1 до 65535
+scan-button = ПОИСК В СЕТИ
+scan-tooltip = Искать FTP-серверы, например Xbox с софтмодом, в этой сети
+scan-idle = находит Xbox и другие FTP-серверы в этой сети
+scan-running = поиск…
+scan-none = ни один FTP-сервер не ответил
+scan-found = найдено: { $n } · выберите один, чтобы заполнить форму

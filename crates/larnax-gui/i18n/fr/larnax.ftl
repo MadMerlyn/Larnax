@@ -1,0 +1,190 @@
+# Larnax: Français. Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Volet
+key-rename = Renommer
+key-copy = Copier
+key-mkdir = MkDir
+key-delete = Supprimer
+key-filter = Filtre
+key-log = Journal
+key-setup = Options
+key-quit = Quitter
+
+## Connect screen (shown in capitals)
+
+connect-motto = Ouvre le coffre. Embrasse la folie.
+connect-reaching = demande d'un accès Xbins sur EFnet
+connect-dialing = appel de { $server }
+connect-answered = { $server } a répondu ({ $seconds }s)
+connect-registered = inscrit sur { $server } comme { $nick }
+connect-joined = entré dans #xbins sur { $server }
+connect-asked = accès demandé au bot sur { $server }
+connect-logged-in = connecté en tant que { $user }
+connect-failed = échec de la connexion : { $error }
+connect-listing-failed = échec du listage : { $error }
+connect-open = le coffre est ouvert
+connect-retrying = nouvel essai
+connect-hint = Échap ou clic pour passer · la connexion continue
+connect-hint-failed = R réessayer · Échap ou clic pour passer
+
+## Header
+
+status-online = XBINS EN LIGNE
+status-connecting = CONNEXION
+status-error = ERREUR XBINS
+status-off = XBINS ÉTEINT
+status-paused = EN PAUSE
+
+## Panes
+
+pane-local = LOCAL
+pane-this-pc = CE PC
+pane-add-server = + AJOUTER UN SERVEUR FTP
+pane-manage-servers = GÉRER LES SERVEURS
+pane-choose-folder = Choisir un dossier
+pane-filter = filtre
+pane-col-name = NOM
+pane-col-size = TAILLE
+pane-col-date = DATE
+pane-listing = LISTAGE { $path }
+pane-items =
+    { $n ->
+        [one] { $n } élément
+       *[other] { $n } éléments
+    }
+pane-marked =
+    { $n ->
+        [one] { $n } marqué
+       *[other] { $n } marqués
+    }
+pane-shown =
+    { $n ->
+        [one] { $n } affiché
+       *[other] { $n } affichés
+    }
+pane-read-only = lecture seule
+pane-listed-now = listé à l'instant
+pane-listed-ago = listé il y a { $minutes } min
+pane-title-id = { $title } · ID de titre { $id }
+pane-fatx-becomes = { $why } : devient { $name } sur { $target }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 le copie dans l'autre volet
+hint-open-file = pour l'instant, les fichiers s'ouvrent depuis votre gestionnaire de fichiers
+why-xbins-read-only = Xbins est en lecture seule
+why-pick-folder = choisissez d'abord un dossier
+why-local-to-local = Larnax ne copie pas encore entre dossiers locaux
+why-open-folders = ouvrez d'abord un dossier dans les deux volets
+queued-items =
+    { $n ->
+        [one] { $n } élément en file → { $target }
+       *[other] { $n } éléments en file → { $target }
+    }
+password-not-saved = mot de passe non enregistré : { $error }
+
+## Queue
+
+queue-title = FILE
+queue-summary = { $active } actifs · { $waiting } en attente · { $retrying } en reprise · { $failed } échoués · { $done } terminés
+queue-log = JOURNAL
+queue-clear-done = EFFACER TERMINÉS
+queue-retry-failed = RELANCER ÉCHECS
+queue-pause-all = TOUT SUSPENDRE
+queue-resume-all = TOUT REPRENDRE
+queue-empty = file vide · choisissez quelque chose sur Xbins et appuyez sur F5
+queue-cancel = Annuler
+
+job-active = ACTIF
+job-check = VÉRIF
+job-unpack = EXTRAIT
+job-wait = ATTENTE
+job-retry = REPRISE
+job-failed = ÉCHEC
+job-done = FINI
+job-cancelled = ANNULÉ
+
+job-listing = listage du dossier
+job-checking = vérification de la somme
+job-unpacking = extraction
+job-unpacking-size = extraction de { $size }
+job-eta = reste { $time }
+job-queued = en file
+job-attempt = essai { $attempt }/{ $max } dans { $seconds }s
+job-folder-queued = dossier mis en file
+job-done-size = fini { $size }
+job-cancelled-info = annulé
+job-renamed = ⚠ FATX : enregistré sous { $name }
+job-checked = Vérifié : { $how }
+job-checksum-failed = Somme de contrôle : { $why }
+
+## Dialogs
+
+dialog-mkdir = CRÉER UN DOSSIER
+dialog-make = CRÉER
+dialog-rename = RENOMMER
+dialog-delete = SUPPRIMER
+dialog-delete-items =
+    { $n ->
+        [one] { $n } élément
+       *[other] { $n } éléments
+    }
+dialog-delete-confirm = Supprimer { $what } ? Les dossiers partent avec tout leur contenu.
+dialog-cancel = ANNULER
+dialog-close = FERMER
+dialog-save = ENREGISTRER
+
+## Setup
+
+setup-title = OPTIONS
+setup-language = LANGUE
+setup-language-system = SYSTÈME
+setup-language-note = Les traductions sont nouvelles : les corrections sont bienvenues sur GitHub.
+setup-theme = THÈME
+theme-dark = SOMBRE
+theme-paper = PAPIER
+theme-lcd = LCD
+theme-system = SYSTÈME
+setup-motion = ANIMATION
+motion-full = COMPLÈTE
+motion-subtle = DISCRÈTE
+motion-off = AUCUNE
+setup-reduce-motion = Les animations sont désactivées dans le système : la pluie reste immobile.
+setup-sound = Son de modem sur l'écran de connexion
+setup-test = TESTER
+setup-archives = ARCHIVES
+setup-extract = Extraire les fichiers zip, 7z et rar après le téléchargement
+setup-delete-archives = Puis supprimer l'archive (téléchargements vers cet ordinateur)
+setup-checksums = SOMMES DE CONTRÔLE
+setup-verify = Vérifier les téléchargements avec les fichiers .sfv, .md5 et .sha voisins
+setup-rar-tool = Les fichiers RAR s'ouvrent avec { $tool }
+setup-rar-missing = Les fichiers RAR demandent 7-Zip ou WinRAR installé
+setup-raw-irc = Afficher les lignes IRC brutes dans le journal
+
+## FTP servers
+
+servers-title = SERVEURS FTP
+servers-none = Aucun serveur enregistré pour l'instant.
+servers-edit = MODIFIER
+servers-delete = SUPPRIMER
+servers-add = + AJOUTER
+server-add-title = AJOUTER UN SERVEUR FTP
+server-edit-title = MODIFIER LE SERVEUR FTP
+server-name = NOM
+server-address = ADRESSE
+server-port = PORT
+server-user = UTILISATEUR
+server-password = MOT DE PASSE
+server-default-name = Ma Xbox
+server-fatx = Xbox (FATX) : les noms copiés ici tiennent en 42 caractères
+server-help = Une Xbox softmoddée prend en général l'utilisateur xbox et le mot de passe xbox. Le mot de passe est gardé dans le trousseau du système.
+server-error-address = l'adresse manque
+server-error-port = le port doit être un nombre de 1 à 65535
+scan-button = SCANNER LE RÉSEAU
+scan-tooltip = Chercher des serveurs FTP, comme une Xbox softmoddée, sur ce réseau
+scan-idle = trouve les Xbox et autres serveurs FTP de ce réseau
+scan-running = recherche…
+scan-none = aucun serveur FTP n'a répondu
+scan-found = { $n } trouvé(s) · choisissez-en un pour remplir le formulaire

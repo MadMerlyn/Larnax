@@ -104,6 +104,12 @@ On by default: Setup (F9) → Archives.
 - [ ] The header rain speeds up while downloading.
 - [ ] Note how much CPU Larnax uses when idle and while downloading (Task Manager or Activity Monitor), and whether the fan spins up.
 
+## Languages
+
+- [ ] Larnax starts in your system's language if it has it (English, German, Spanish, French, Italian, Polish, Brazilian Portuguese or Russian), otherwise in English.
+- [ ] Setup (F9) → Language switches everything at once, and the choice is kept after a restart. SYSTEM goes back to following the system.
+- [ ] If you speak one of these languages: note anything that reads oddly, is wrong, or is cut off, with a screenshot. These translations are drafts.
+
 ## Reporting a problem
 
 One report per problem, copied from this template. Screenshots of the window and the log (Ctrl+L) help most. Post it to [GitHub Issues](https://github.com/MadMerlyn/Larnax/issues) with the title "TESTING - Issues Found".

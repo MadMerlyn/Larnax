@@ -1,0 +1,188 @@
+# Larnax interface text: English, the reference for every other language.
+#
+# Translators: keep the CAPITALS where the English has them (the look is a
+# terminal), keep { $placeholders } as they are, and keep labels short:
+# function-key labels and queue states have little room. Lines shown on the
+# connect screen are put in capitals by the app.
+
+## Function-key bar
+
+key-pane = Pane
+key-rename = Rename
+key-copy = Copy
+key-mkdir = MkDir
+key-delete = Delete
+key-filter = Filter
+key-log = Log
+key-setup = Setup
+key-quit = Quit
+
+## Connect screen (shown in capitals)
+
+connect-motto = Open the chest. Embrace the madness.
+connect-reaching = reaching EFnet for an Xbins login
+connect-dialing = dialing { $server }
+connect-answered = { $server } answered ({ $seconds }s)
+connect-registered = registered on { $server } as { $nick }
+connect-joined = joined #xbins on { $server }
+connect-asked = asked the bot for a login on { $server }
+connect-logged-in = logged in as { $user }
+connect-failed = connect failed: { $error }
+connect-listing-failed = listing failed: { $error }
+connect-open = the chest is open
+connect-retrying = retrying
+connect-hint = Esc or click to skip · the connection carries on
+connect-hint-failed = R retry · Esc or click to skip
+
+## Header
+
+status-online = XBINS ONLINE
+status-connecting = CONNECTING
+status-error = XBINS ERROR
+status-off = XBINS OFF
+status-paused = PAUSED
+
+## Panes
+
+pane-local = LOCAL
+pane-this-pc = THIS PC
+pane-add-server = + ADD FTP SERVER
+pane-manage-servers = MANAGE SERVERS
+pane-choose-folder = Choose a folder
+pane-filter = filter
+pane-col-name = NAME
+pane-col-size = SIZE
+pane-col-date = DATE
+pane-listing = LISTING { $path }
+pane-items =
+    { $n ->
+        [one] 1 item
+       *[other] { $n } items
+    }
+pane-marked = { $n } marked
+pane-shown = { $n } shown
+pane-read-only = read-only
+pane-listed-now = listed just now
+pane-listed-ago = listed { $minutes }m ago
+pane-title-id = { $title } · title ID { $id }
+pane-fatx-becomes = { $why }: becomes { $name } on { $target }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 copies it to the other pane
+hint-open-file = files open from your file manager for now
+why-xbins-read-only = Xbins is read-only
+why-pick-folder = pick a folder first
+why-local-to-local = copying between local folders isn't in Larnax yet
+why-open-folders = open a folder in both panes first
+queued-items =
+    { $n ->
+        [one] queued 1 item → { $target }
+       *[other] queued { $n } items → { $target }
+    }
+password-not-saved = password not saved: { $error }
+
+## Queue
+
+queue-title = QUEUE
+queue-summary = { $active } active · { $waiting } waiting · { $retrying } retrying · { $failed } failed · { $done } done
+queue-log = LOG
+queue-clear-done = CLEAR DONE
+queue-retry-failed = RETRY FAILED
+queue-pause-all = PAUSE ALL
+queue-resume-all = RESUME ALL
+queue-empty = nothing queued · select something on Xbins and press F5
+queue-cancel = Cancel
+
+# Queue states: one short word each, in capitals.
+job-active = ACTIVE
+job-check = CHECK
+job-unpack = UNPACK
+job-wait = WAIT
+job-retry = RETRY
+job-failed = FAILED
+job-done = DONE
+job-cancelled = CANCEL
+
+job-listing = listing folder
+job-checking = checking checksum
+job-unpacking = unpacking
+job-unpacking-size = unpacking { $size }
+job-eta = ETA { $time }
+job-queued = queued
+job-attempt = attempt { $attempt }/{ $max } in { $seconds }s
+job-folder-queued = folder queued
+job-done-size = done { $size }
+job-cancelled-info = cancelled
+job-renamed = ⚠ FATX: saved as { $name }
+job-checked = Checked: { $how }
+job-checksum-failed = Checksum: { $why }
+
+## Dialogs
+
+dialog-mkdir = MAKE FOLDER
+dialog-make = MAKE
+dialog-rename = RENAME
+dialog-delete = DELETE
+dialog-delete-items =
+    { $n ->
+        [one] 1 item
+       *[other] { $n } items
+    }
+dialog-delete-confirm = Delete { $what }? Folders go with everything in them.
+dialog-cancel = CANCEL
+dialog-close = CLOSE
+dialog-save = SAVE
+
+## Setup
+
+setup-title = SETUP
+setup-language = LANGUAGE
+setup-language-system = SYSTEM
+setup-language-note = Translations are new: corrections are welcome on GitHub.
+setup-theme = THEME
+theme-dark = DARK
+theme-paper = PAPER
+theme-lcd = LCD
+theme-system = SYSTEM
+setup-motion = MOTION
+motion-full = FULL
+motion-subtle = SUBTLE
+motion-off = OFF
+setup-reduce-motion = The system has animations turned off, so the rain stays still.
+setup-sound = Dial-in sound on the connect screen
+setup-test = TEST
+setup-archives = ARCHIVES
+setup-extract = Unpack zip, 7z and rar files after downloading
+setup-delete-archives = Then delete the archive (downloads to this computer)
+setup-checksums = CHECKSUMS
+setup-verify = Check downloads against .sfv, .md5 and .sha files next to them
+setup-rar-tool = RAR files open with { $tool }
+setup-rar-missing = RAR files need 7-Zip or WinRAR installed
+setup-raw-irc = Show raw IRC lines in the log
+
+## FTP servers
+
+servers-title = FTP SERVERS
+servers-none = No servers saved yet.
+servers-edit = EDIT
+servers-delete = DELETE
+servers-add = + ADD
+server-add-title = ADD FTP SERVER
+server-edit-title = EDIT FTP SERVER
+server-name = NAME
+server-address = ADDRESS
+server-port = PORT
+server-user = USER
+server-password = PASSWORD
+server-default-name = My Xbox
+server-fatx = Xbox (FATX): names copied here fit 42 characters
+server-help = A softmodded Xbox usually takes user xbox, password xbox. The password is kept in your system keychain.
+server-error-address = the address is missing
+server-error-port = the port should be a number from 1 to 65535
+scan-button = SCAN LAN
+scan-tooltip = Look for FTP servers, such as a softmodded Xbox, on this network
+scan-idle = finds Xboxes and other FTP servers on this network
+scan-running = scanning…
+scan-none = no FTP servers answered
+scan-found = { $n } found · pick one to fill in the form

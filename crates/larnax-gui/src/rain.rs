@@ -42,11 +42,11 @@ pub enum Motion {
 impl Motion {
     pub const ALL: [Motion; 3] = [Motion::Full, Motion::Subtle, Motion::Off];
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Motion::Full => "FULL",
-            Motion::Subtle => "SUBTLE",
-            Motion::Off => "OFF",
+            Motion::Full => t!("motion-full"),
+            Motion::Subtle => t!("motion-subtle"),
+            Motion::Off => t!("motion-off"),
         }
     }
 }

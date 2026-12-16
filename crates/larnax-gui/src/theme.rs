@@ -135,12 +135,12 @@ impl Theme {
         }
     }
 
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Theme::Dark => "DARK",
-            Theme::Paper => "PAPER",
-            Theme::Lcd => "LCD",
-            Theme::System => "SYSTEM",
+            Theme::Dark => t!("theme-dark"),
+            Theme::Paper => t!("theme-paper"),
+            Theme::Lcd => t!("theme-lcd"),
+            Theme::System => t!("theme-system"),
         }
     }
 

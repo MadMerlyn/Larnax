@@ -1,0 +1,190 @@
+# Larnax: Español. Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Panel
+key-rename = Renombrar
+key-copy = Copiar
+key-mkdir = MkDir
+key-delete = Borrar
+key-filter = Filtro
+key-log = Registro
+key-setup = Opciones
+key-quit = Salir
+
+## Connect screen (shown in capitals)
+
+connect-motto = Abre el cofre. Abraza la locura.
+connect-reaching = pidiendo a EFnet un acceso a Xbins
+connect-dialing = llamando a { $server }
+connect-answered = { $server } respondió ({ $seconds }s)
+connect-registered = registrado en { $server } como { $nick }
+connect-joined = dentro de #xbins en { $server }
+connect-asked = acceso pedido al bot en { $server }
+connect-logged-in = conectado como { $user }
+connect-failed = fallo de conexión: { $error }
+connect-listing-failed = fallo al listar: { $error }
+connect-open = el cofre está abierto
+connect-retrying = reintentando
+connect-hint = Esc o clic para saltar · la conexión sigue
+connect-hint-failed = R reintentar · Esc o clic para saltar
+
+## Header
+
+status-online = XBINS EN LÍNEA
+status-connecting = CONECTANDO
+status-error = ERROR DE XBINS
+status-off = XBINS APAGADO
+status-paused = EN PAUSA
+
+## Panes
+
+pane-local = LOCAL
+pane-this-pc = ESTE EQUIPO
+pane-add-server = + AÑADIR SERVIDOR FTP
+pane-manage-servers = GESTIONAR SERVIDORES
+pane-choose-folder = Elegir una carpeta
+pane-filter = filtro
+pane-col-name = NOMBRE
+pane-col-size = TAMAÑO
+pane-col-date = FECHA
+pane-listing = LISTANDO { $path }
+pane-items =
+    { $n ->
+        [one] 1 elemento
+       *[other] { $n } elementos
+    }
+pane-marked =
+    { $n ->
+        [one] 1 marcado
+       *[other] { $n } marcados
+    }
+pane-shown =
+    { $n ->
+        [one] 1 visible
+       *[other] { $n } visibles
+    }
+pane-read-only = solo lectura
+pane-listed-now = listado ahora mismo
+pane-listed-ago = listado hace { $minutes } min
+pane-title-id = { $title } · ID de título { $id }
+pane-fatx-becomes = { $why }: en { $target } será { $name }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 lo copia al otro panel
+hint-open-file = por ahora, los archivos se abren desde tu explorador de archivos
+why-xbins-read-only = Xbins es de solo lectura
+why-pick-folder = elige antes una carpeta
+why-local-to-local = Larnax aún no copia entre carpetas locales
+why-open-folders = abre antes una carpeta en ambos paneles
+queued-items =
+    { $n ->
+        [one] 1 elemento en cola → { $target }
+       *[other] { $n } elementos en cola → { $target }
+    }
+password-not-saved = contraseña no guardada: { $error }
+
+## Queue
+
+queue-title = COLA
+queue-summary = { $active } activos · { $waiting } en espera · { $retrying } reintentando · { $failed } fallidos · { $done } hechos
+queue-log = REGISTRO
+queue-clear-done = QUITAR HECHOS
+queue-retry-failed = REINTENTAR FALLIDOS
+queue-pause-all = PAUSAR TODO
+queue-resume-all = REANUDAR TODO
+queue-empty = cola vacía · elige algo en Xbins y pulsa F5
+queue-cancel = Cancelar
+
+job-active = ACTIVO
+job-check = VERIFICA
+job-unpack = EXTRAE
+job-wait = ESPERA
+job-retry = REINTENTO
+job-failed = FALLO
+job-done = HECHO
+job-cancelled = CANCELADO
+
+job-listing = listando carpeta
+job-checking = comprobando suma
+job-unpacking = extrayendo
+job-unpacking-size = extrayendo { $size }
+job-eta = faltan { $time }
+job-queued = en cola
+job-attempt = intento { $attempt }/{ $max } en { $seconds }s
+job-folder-queued = carpeta en cola
+job-done-size = hecho { $size }
+job-cancelled-info = cancelado
+job-renamed = ⚠ FATX: guardado como { $name }
+job-checked = Comprobado: { $how }
+job-checksum-failed = Suma de control: { $why }
+
+## Dialogs
+
+dialog-mkdir = CREAR CARPETA
+dialog-make = CREAR
+dialog-rename = RENOMBRAR
+dialog-delete = BORRAR
+dialog-delete-items =
+    { $n ->
+        [one] 1 elemento
+       *[other] { $n } elementos
+    }
+dialog-delete-confirm = ¿Borrar { $what }? Las carpetas se borran con todo su contenido.
+dialog-cancel = CANCELAR
+dialog-close = CERRAR
+dialog-save = GUARDAR
+
+## Setup
+
+setup-title = OPCIONES
+setup-language = IDIOMA
+setup-language-system = SISTEMA
+setup-language-note = Las traducciones son nuevas: se agradecen correcciones en GitHub.
+setup-theme = TEMA
+theme-dark = OSCURO
+theme-paper = PAPEL
+theme-lcd = LCD
+theme-system = SISTEMA
+setup-motion = MOVIMIENTO
+motion-full = COMPLETO
+motion-subtle = SUAVE
+motion-off = NO
+setup-reduce-motion = El sistema tiene las animaciones desactivadas, así que la lluvia queda quieta.
+setup-sound = Sonido de módem en la pantalla de conexión
+setup-test = PROBAR
+setup-archives = ARCHIVOS COMPRIMIDOS
+setup-extract = Extraer archivos zip, 7z y rar tras descargarlos
+setup-delete-archives = Después, borrar el comprimido (descargas a este equipo)
+setup-checksums = SUMAS DE CONTROL
+setup-verify = Comprobar las descargas con los archivos .sfv, .md5 y .sha que haya junto a ellas
+setup-rar-tool = Los RAR se abren con { $tool }
+setup-rar-missing = Para los RAR hace falta tener 7-Zip o WinRAR instalado
+setup-raw-irc = Mostrar las líneas IRC en bruto en el registro
+
+## FTP servers
+
+servers-title = SERVIDORES FTP
+servers-none = Aún no hay servidores guardados.
+servers-edit = EDITAR
+servers-delete = BORRAR
+servers-add = + AÑADIR
+server-add-title = AÑADIR SERVIDOR FTP
+server-edit-title = EDITAR SERVIDOR FTP
+server-name = NOMBRE
+server-address = DIRECCIÓN
+server-port = PUERTO
+server-user = USUARIO
+server-password = CONTRASEÑA
+server-default-name = Mi Xbox
+server-fatx = Xbox (FATX): los nombres copiados aquí caben en 42 caracteres
+server-help = Una Xbox con softmod suele usar usuario xbox y contraseña xbox. La contraseña se guarda en el llavero del sistema.
+server-error-address = falta la dirección
+server-error-port = el puerto debe ser un número del 1 al 65535
+scan-button = BUSCAR EN LA RED
+scan-tooltip = Buscar servidores FTP, como una Xbox con softmod, en esta red
+scan-idle = encuentra Xbox y otros servidores FTP en esta red
+scan-running = buscando…
+scan-none = ningún servidor FTP respondió
+scan-found = { $n } encontrados · elige uno para rellenar el formulario

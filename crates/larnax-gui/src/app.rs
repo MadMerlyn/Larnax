@@ -194,17 +194,34 @@ enum Cmd {
     Quit,
 }
 
-const KEYS: [(&str, &str, Cmd); 9] = [
-    ("TAB", "Pane", Cmd::SwitchPane),
-    ("F2", "Rename", Cmd::Rename),
-    ("F5", "Copy", Cmd::Copy),
-    ("F7", "MkDir", Cmd::MkDir),
-    ("F8", "Delete", Cmd::Delete),
-    ("^F", "Filter", Cmd::Filter),
-    ("^L", "Log", Cmd::Log),
-    ("F9", "Setup", Cmd::Setup),
-    ("F10", "Quit", Cmd::Quit),
+const KEYS: [(&str, Cmd); 9] = [
+    ("TAB", Cmd::SwitchPane),
+    ("F2", Cmd::Rename),
+    ("F5", Cmd::Copy),
+    ("F7", Cmd::MkDir),
+    ("F8", Cmd::Delete),
+    ("^F", Cmd::Filter),
+    ("^L", Cmd::Log),
+    ("F9", Cmd::Setup),
+    ("F10", Cmd::Quit),
 ];
+
+impl Cmd {
+    /// The label next to the key in the function-key bar.
+    fn label(self) -> String {
+        match self {
+            Cmd::SwitchPane => t!("key-pane"),
+            Cmd::Rename => t!("key-rename"),
+            Cmd::Copy => t!("key-copy"),
+            Cmd::MkDir => t!("key-mkdir"),
+            Cmd::Delete => t!("key-delete"),
+            Cmd::Filter => t!("key-filter"),
+            Cmd::Log => t!("key-log"),
+            Cmd::Setup => t!("key-setup"),
+            Cmd::Quit => t!("key-quit"),
+        }
+    }
+}
 
 pub struct App {
     rt: tokio::runtime::Runtime,
@@ -248,6 +265,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
+        crate::i18n::apply(settings.language.as_deref());
         let settings_theme = settings
             .theme
             .resolve(cc.egui_ctx.system_theme(), settings.light_theme);
@@ -318,7 +336,7 @@ impl App {
             rain: Rain::new(16.0),
             lines: vec![
                 (format!("TEAM MADMEN // LARNAX v{VERSION}"), 0.0, false),
-                ("REACHING EFNET FOR AN XBINS LOGIN".into(), 0.0, false),
+                (t!("connect-reaching").to_uppercase(), 0.0, false),
             ],
             reveal_start: None,
             failed: false,
@@ -708,9 +726,9 @@ impl App {
                 let row = p.rows[i].clone();
                 if !row.is_dir {
                     let hint = if remote.is_some() {
-                        "F5 copies it to the other pane"
+                        t!("hint-copy-file")
                     } else {
-                        "files open from your file manager for now"
+                        t!("hint-open-file")
                     };
                     self.log("UI", format!("{}: {hint}", row.name), false);
                     return;
@@ -818,7 +836,8 @@ impl App {
                     && let Some(o) = &mut self.overlay
                     && o.reveal_start.is_none()
                 {
-                    o.lines.push(("THE CHEST IS OPEN".into(), now, false));
+                    o.lines
+                        .push((t!("connect-open").to_uppercase(), now, false));
                     o.reveal_start = Some(now + 0.4);
                     if self.settings.sound {
                         self.sound.reveal();
@@ -829,7 +848,10 @@ impl App {
                 let name = self.remote_name(&at);
                 self.log("FTP", format!("{name}: listing {path}: {e}"), true);
                 if at == Remote::Xbins {
-                    self.overlay_line(format!("LISTING FAILED: {e}"), true);
+                    self.overlay_line(
+                        t!("connect-listing-failed", error = e.clone()).to_uppercase(),
+                        true,
+                    );
                 }
                 self.glitch();
                 if waiting {
@@ -903,13 +925,19 @@ impl App {
                     LaneStatus::Online { user } => {
                         self.log("FTP", format!("{name} lane {lane} online as {user}"), false);
                         if xbins {
-                            self.overlay_line(format!("LOGGED IN AS {user}"), false);
+                            self.overlay_line(
+                                t!("connect-logged-in", user = user.clone()).to_uppercase(),
+                                false,
+                            );
                         }
                     }
                     LaneStatus::Error(err) => {
                         self.log("FTP", format!("{name} lane {lane}: {err}"), true);
                         if xbins {
-                            self.overlay_line(format!("CONNECT FAILED: {err}"), true);
+                            self.overlay_line(
+                                t!("connect-failed", error = err.clone()).to_uppercase(),
+                                true,
+                            );
                         }
                         self.glitch();
                     }
@@ -921,20 +949,47 @@ impl App {
     }
 
     fn irc_event(&mut self, lane: usize, event: IrcEvent) {
-        let (line, warn) = match event {
-            IrcEvent::Connecting { server } => (format!("dialing {server}"), false),
-            IrcEvent::Connected { server, after } => (
-                format!("{server} answered ({:.1}s)", after.as_secs_f64()),
+        // English for the log; the connect screen gets the translation.
+        let (line, shown, warn) = match event {
+            IrcEvent::Connecting { server } => (
+                format!("dialing {server}"),
+                t!("connect-dialing", server = server.clone()),
                 false,
             ),
-            IrcEvent::Registered { server, nick } => {
-                (format!("registered on {server} as {nick}"), false)
+            IrcEvent::Connected { server, after } => {
+                let seconds = format!("{:.1}", after.as_secs_f64());
+                (
+                    format!("{server} answered ({seconds}s)"),
+                    t!(
+                        "connect-answered",
+                        server = server.clone(),
+                        seconds = seconds
+                    ),
+                    false,
+                )
             }
-            IrcEvent::Joined { server } => (format!("joined #xbins on {server}"), false),
-            IrcEvent::AskedForLogin { server } => {
-                (format!("asked the bot for a login on {server}"), false)
+            IrcEvent::Registered { server, nick } => (
+                format!("registered on {server} as {nick}"),
+                t!(
+                    "connect-registered",
+                    server = server.clone(),
+                    nick = nick.clone()
+                ),
+                false,
+            ),
+            IrcEvent::Joined { server } => (
+                format!("joined #xbins on {server}"),
+                t!("connect-joined", server = server.clone()),
+                false,
+            ),
+            IrcEvent::AskedForLogin { server } => (
+                format!("asked the bot for a login on {server}"),
+                t!("connect-asked", server = server.clone()),
+                false,
+            ),
+            IrcEvent::Failed { server, reason } => {
+                (format!("{server}: {reason}"), String::new(), true)
             }
-            IrcEvent::Failed { server, reason } => (format!("{server}: {reason}"), true),
             IrcEvent::Raw {
                 server,
                 outgoing,
@@ -950,7 +1005,7 @@ impl App {
         self.log("IRC", format!("[{lane}] {line}"), warn);
         // A failed server is normal while others are still trying.
         if !warn {
-            self.overlay_line(line.to_uppercase(), false);
+            self.overlay_line(shown.to_uppercase(), false);
         }
     }
 
@@ -1088,8 +1143,8 @@ impl App {
         let now = self.now();
         let p = &self.panes[pane];
         let why = match p.endpoint {
-            Endpoint::Xbins => Some("Xbins is read-only"),
-            Endpoint::Local if p.local_dir().is_none() => Some("pick a folder first"),
+            Endpoint::Xbins => Some(t!("why-xbins-read-only")),
+            Endpoint::Local if p.local_dir().is_none() => Some(t!("why-pick-folder")),
             Endpoint::Local | Endpoint::Ftp(_) => None,
         };
         if let Some(why) = why {
@@ -1117,12 +1172,10 @@ impl App {
             return;
         }
         let problem = match (&self.panes[src].endpoint, &self.panes[dst].endpoint) {
-            (_, Endpoint::Xbins) => Some("Xbins is read-only"),
-            (Endpoint::Local, Endpoint::Local) => {
-                Some("copying between local folders isn't in Larnax yet")
-            }
+            (_, Endpoint::Xbins) => Some(t!("why-xbins-read-only")),
+            (Endpoint::Local, Endpoint::Local) => Some(t!("why-local-to-local")),
             _ if self.pane_loc(src).is_none() || self.pane_loc(dst).is_none() => {
-                Some("open a folder in both panes first")
+                Some(t!("why-open-folders"))
             }
             _ => None,
         };
@@ -1142,11 +1195,7 @@ impl App {
         }
         let n = targets.len();
         let label = self.loc_label(&to);
-        self.log(
-            "UI",
-            format!("queued {n} item{} → {label}", if n == 1 { "" } else { "s" }),
-            false,
-        );
+        self.log("UI", t!("queued-items", n = n, target = label), false);
         self.panes[src].marked.clear();
     }
 
@@ -1287,13 +1336,13 @@ impl App {
     fn save_server(&mut self, form: &ServerForm, pane: Option<usize>) -> Result<(), String> {
         let host = form.host.trim();
         if host.is_empty() {
-            return Err("the address is missing".into());
+            return Err(t!("server-error-address"));
         }
         let port: u16 = form
             .port
             .trim()
             .parse()
-            .map_err(|_| "the port should be a number from 1 to 65535".to_string())?;
+            .map_err(|_| t!("server-error-port"))?;
         let name = if form.name.trim().is_empty() {
             host.to_string()
         } else {
@@ -1312,7 +1361,7 @@ impl App {
             // Offline runs leave the keychain alone.
         } else if let Err(e) = servers::store_password(&server.id, &server.password) {
             // Still usable this session; it just won't be remembered.
-            self.log("UI", format!("password not saved: {e}"), true);
+            self.log("UI", t!("password-not-saved", error = e.to_string()), true);
         }
         let id = server.id.clone();
         match self.servers.iter_mut().find(|s| s.id == id) {
@@ -1368,7 +1417,7 @@ impl App {
                 if let Some(o) = &mut self.overlay {
                     o.failed = false;
                 }
-                self.overlay_line("RETRYING", false);
+                self.overlay_line(t!("connect-retrying").to_uppercase(), false);
                 if self.settings.sound {
                     self.sound.dial_in();
                 }
@@ -1613,7 +1662,11 @@ impl App {
             (
                 format!(
                     "Q {active}/{open}{}",
-                    if self.paused { " PAUSED" } else { "" }
+                    if self.paused {
+                        format!(" {}", t!("status-paused"))
+                    } else {
+                        String::new()
+                    }
                 ),
                 if self.paused {
                     theme::p().amber
@@ -1659,13 +1712,13 @@ impl App {
         );
     }
 
-    fn xbins_state(&self, now: f64) -> (&'static str, &'static str, Color32) {
+    fn xbins_state(&self, now: f64) -> (&'static str, String, Color32) {
         if self
             .lanes
             .iter()
             .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Online { .. }))
         {
-            ("●", "XBINS ONLINE", theme::p().green)
+            ("●", t!("status-online"), theme::p().green)
         } else if self
             .lanes
             .iter()
@@ -1676,15 +1729,15 @@ impl App {
             } else {
                 "○"
             };
-            (dot, "CONNECTING", theme::p().bright)
+            (dot, t!("status-connecting"), theme::p().bright)
         } else if self
             .lanes
             .iter()
             .any(|(at, l)| *at == Remote::Xbins && matches!(l, LaneStatus::Error(_)))
         {
-            ("●", "XBINS ERROR", theme::p().amber)
+            ("●", t!("status-error"), theme::p().amber)
         } else {
-            ("○", "XBINS OFF", theme::p().dim)
+            ("○", t!("status-off"), theme::p().dim)
         }
     }
 
@@ -1747,40 +1800,49 @@ impl App {
         let counts = QueueCounts::of(self.jobs.values());
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new("QUEUE")
+                RichText::new(t!("queue-title"))
                     .font(theme::bold(13.0))
                     .color(theme::p().green),
             );
-            ui.label(RichText::new(counts.summary()).color(theme::p().dim));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let log_label = if self.settings.show_log {
-                    "LOG ▾"
+                    format!("{} ▾", t!("queue-log"))
                 } else {
-                    "LOG ▸"
+                    format!("{} ▸", t!("queue-log"))
                 };
                 if ui.button(log_label).clicked() {
                     self.settings.show_log = !self.settings.show_log;
                 }
                 if ui
-                    .add_enabled(counts.done > 0, egui::Button::new("CLEAR DONE"))
+                    .add_enabled(counts.done > 0, egui::Button::new(t!("queue-clear-done")))
                     .clicked()
                 {
                     self.engine.clear_finished();
                 }
                 if ui
-                    .add_enabled(counts.failed > 0, egui::Button::new("RETRY FAILED"))
+                    .add_enabled(
+                        counts.failed > 0,
+                        egui::Button::new(t!("queue-retry-failed")),
+                    )
                     .clicked()
                 {
                     self.engine.retry_failed();
                 }
                 let pause = if self.paused {
-                    "RESUME ALL"
+                    t!("queue-resume-all")
                 } else {
-                    "PAUSE ALL"
+                    t!("queue-pause-all")
                 };
                 if ui.button(pause).clicked() {
                     self.engine.set_paused(!self.paused);
                 }
+                // The counts take what the buttons leave, cut short with "…".
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(counts.summary()).color(theme::p().dim))
+                            .truncate(),
+                    );
+                });
             });
         });
         let sep = ui.cursor().top();
@@ -1801,10 +1863,7 @@ impl App {
         let mut cancel = None;
         ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
             if jobs.is_empty() {
-                ui.label(
-                    RichText::new("  nothing queued · select something on Xbins and press F5")
-                        .color(theme::p().dim),
-                );
+                ui.label(RichText::new(format!("  {}", t!("queue-empty"))).color(theme::p().dim));
                 return;
             }
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -1890,20 +1949,32 @@ impl App {
 
     fn keybar(&mut self, ui: &mut egui::Ui) {
         let rect = ui.max_rect();
-        let w = rect.width() / KEYS.len() as f32;
+        let painter = ui.painter().clone();
+        // Each cell's natural width: the key, a gap, the label, a margin.
+        let cells: Vec<(f32, f32, String)> = KEYS
+            .iter()
+            .map(|(k, cmd)| {
+                let label = cmd.label();
+                let kw = painter
+                    .layout_no_wrap(k.to_string(), theme::bold(13.0), theme::p().bg)
+                    .size()
+                    .x
+                    + 16.0;
+                let lw = painter
+                    .layout_no_wrap(label.clone(), theme::font(13.0), theme::p().bright)
+                    .size()
+                    .x;
+                (kw, kw + 10.0 + lw + 12.0, label)
+            })
+            .collect();
+        let widths = key_widths(&cells.iter().map(|c| c.1).collect::<Vec<_>>(), rect.width());
         let mut clicked = None;
-        for (i, (k, label, cmd)) in KEYS.iter().enumerate() {
-            let cell = Rect::from_min_size(
-                Pos2::new(rect.left() + i as f32 * w, rect.top()),
-                vec2(w, rect.height()),
-            );
+        let mut x = rect.left();
+        for (i, ((k, cmd), (kw, _, label))) in KEYS.iter().zip(cells).enumerate() {
+            let cell =
+                Rect::from_min_size(Pos2::new(x, rect.top()), vec2(widths[i], rect.height()));
+            x += widths[i];
             let resp = ui.interact(cell, Id::unique(("key", i)), Sense::click());
-            let painter = ui.painter();
-            let kw = painter
-                .layout_no_wrap(k.to_string(), theme::bold(13.0), theme::p().bg)
-                .size()
-                .x
-                + 16.0;
             let key_rect = Rect::from_min_size(cell.min, vec2(kw, cell.height()));
             painter.rect_filled(
                 key_rect,
@@ -1921,11 +1992,20 @@ impl App {
                 theme::bold(13.0),
                 theme::p().bg,
             );
-            painter.with_clip_rect(cell).text(
-                Pos2::new(key_rect.right() + 10.0, cell.center().y),
-                Align2::LEFT_CENTER,
+            // A label that still doesn't fit ends in "…" rather than mid-letter.
+            let room = (cell.right() - key_rect.right() - 14.0).max(0.0);
+            let mut job = egui::text::LayoutJob::single_section(
                 label,
-                theme::font(13.0),
+                egui::TextFormat::simple(theme::font(13.0), theme::p().bright),
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+            let galley = painter.layout_job(job);
+            painter.with_clip_rect(cell).galley(
+                Pos2::new(
+                    key_rect.right() + 10.0,
+                    cell.center().y - galley.size().y / 2.0,
+                ),
+                galley,
                 theme::p().bright,
             );
             if resp.clicked() {
@@ -2004,6 +2084,7 @@ impl App {
                 ui.label(RichText::new(format!("⚠ {why}")).color(theme::p().amber));
             }
         };
+        let cancel_text = t!("dialog-cancel");
         let frame = Frame::NONE
             .fill(theme::p().panel)
             .stroke(Stroke::new(1.0, theme::p().green))
@@ -2015,7 +2096,7 @@ impl App {
                 ui.set_width(420.0);
                 match &mut dialog {
                     Dialog::MkDir { name, .. } => {
-                        title(ui, "MAKE FOLDER");
+                        title(ui, &t!("dialog-mkdir"));
                         let r =
                             ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                         if focus {
@@ -2023,12 +2104,12 @@ impl App {
                         }
                         apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                         fatx_note(ui, name);
-                        let (ok, cancel) = buttons(ui, "MAKE");
+                        let (ok, cancel) = buttons(ui, &t!("dialog-make"), &cancel_text);
                         apply |= ok;
                         done |= cancel;
                     }
                     Dialog::Rename { from, to, .. } => {
-                        title(ui, "RENAME");
+                        title(ui, &t!("dialog-rename"));
                         ui.label(RichText::new(from.as_str()).color(theme::p().dim));
                         let r = ui.add(egui::TextEdit::singleline(to).desired_width(f32::INFINITY));
                         if focus {
@@ -2036,31 +2117,69 @@ impl App {
                         }
                         apply |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                         fatx_note(ui, to);
-                        let (ok, cancel) = buttons(ui, "RENAME");
+                        let (ok, cancel) = buttons(ui, &t!("dialog-rename"), &cancel_text);
                         apply |= ok;
                         done |= cancel;
                     }
                     Dialog::Delete { names, .. } => {
-                        title(ui, "DELETE");
+                        title(ui, &t!("dialog-delete"));
                         let what = if names.len() == 1 {
                             names[0].clone()
                         } else {
-                            format!("{} items", names.len())
+                            t!("dialog-delete-items", n = names.len())
                         };
                         ui.label(
-                            RichText::new(format!(
-                                "Delete {what}? Folders go with everything in them."
-                            ))
-                            .color(theme::p().amber),
+                            RichText::new(t!("dialog-delete-confirm", what = what))
+                                .color(theme::p().amber),
                         );
                         apply |= ui.input(|i| i.key_pressed(Key::Enter));
-                        let (ok, cancel) = buttons(ui, "DELETE");
+                        let (ok, cancel) = buttons(ui, &t!("dialog-delete"), &cancel_text);
                         apply |= ok;
                         done |= cancel;
                     }
                     Dialog::Setup => {
-                        title(ui, "SETUP");
-                        ui.label(RichText::new("THEME").color(theme::p().dim));
+                        title(ui, &t!("setup-title"));
+                        ui.label(RichText::new(t!("setup-language")).color(theme::p().dim));
+                        let current = match &self.settings.language {
+                            None => t!("setup-language-system"),
+                            Some(code) => crate::i18n::LANGUAGES
+                                .iter()
+                                .find(|(c, _)| c == code)
+                                .map(|(_, name)| name.to_string())
+                                .unwrap_or_else(|| code.clone()),
+                        };
+                        let mut chosen = None;
+                        egui::ComboBox::from_id_salt("language")
+                            .selected_text(current)
+                            .width(220.0)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        self.settings.language.is_none(),
+                                        t!("setup-language-system"),
+                                    )
+                                    .clicked()
+                                {
+                                    chosen = Some(None);
+                                }
+                                for (code, name) in crate::i18n::LANGUAGES {
+                                    let on = self.settings.language.as_deref() == Some(code);
+                                    if ui.selectable_label(on, *name).clicked() {
+                                        chosen = Some(Some(code.to_string()));
+                                    }
+                                }
+                            });
+                        if let Some(language) = chosen {
+                            crate::i18n::apply(language.as_deref());
+                            self.settings.language = language;
+                        }
+                        ui.label(
+                            RichText::new(t!("setup-language-note"))
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(t!("setup-theme")).color(theme::p().dim));
                         ui.horizontal(|ui| {
                             for t in theme::Theme::ALL {
                                 if ui
@@ -2077,7 +2196,7 @@ impl App {
                             }
                         });
                         ui.add_space(8.0);
-                        ui.label(RichText::new("MOTION").color(theme::p().dim));
+                        ui.label(RichText::new(t!("setup-motion")).color(theme::p().dim));
                         ui.horizontal(|ui| {
                             for m in Motion::ALL {
                                 ui.selectable_value(&mut self.settings.motion, m, m.label());
@@ -2085,35 +2204,27 @@ impl App {
                         });
                         if self.system_reduce {
                             ui.label(
-                                RichText::new(
-                                    "Windows has animations off, so the rain stays still.",
-                                )
-                                .color(theme::p().dim)
-                                .font(theme::font(12.0)),
+                                RichText::new(t!("setup-reduce-motion"))
+                                    .color(theme::p().dim)
+                                    .font(theme::font(12.0)),
                             );
                         }
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            ui.checkbox(
-                                &mut self.settings.sound,
-                                "Dial-in sound on the connect screen",
-                            );
-                            if ui.small_button("TEST").clicked() {
+                            ui.checkbox(&mut self.settings.sound, t!("setup-sound"));
+                            if ui.small_button(t!("setup-test")).clicked() {
                                 self.sound.dial_in();
                             }
                         });
                         ui.add_space(8.0);
-                        ui.label(RichText::new("ARCHIVES").color(theme::p().dim));
+                        ui.label(RichText::new(t!("setup-archives")).color(theme::p().dim));
                         let before = (self.settings.extract, self.settings.delete_archives);
-                        ui.checkbox(
-                            &mut self.settings.extract,
-                            "Unpack zip, 7z and rar files after downloading",
-                        );
+                        ui.checkbox(&mut self.settings.extract, t!("setup-extract"));
                         ui.add_enabled(
                             self.settings.extract,
                             egui::Checkbox::new(
                                 &mut self.settings.delete_archives,
-                                "Then delete the archive (downloads to this computer)",
+                                t!("setup-delete-archives"),
                             ),
                         );
                         if before != (self.settings.extract, self.settings.delete_archives) {
@@ -2121,19 +2232,16 @@ impl App {
                                 .set_extract(self.settings.extract, self.settings.delete_archives);
                         }
                         ui.add_space(8.0);
-                        ui.label(RichText::new("CHECKSUMS").color(theme::p().dim));
+                        ui.label(RichText::new(t!("setup-checksums")).color(theme::p().dim));
                         if ui
-                            .checkbox(
-                                &mut self.settings.verify,
-                                "Check downloads against .sfv, .md5 and .sha files next to them",
-                            )
+                            .checkbox(&mut self.settings.verify, t!("setup-verify"))
                             .changed()
                         {
                             self.engine.set_verify(self.settings.verify);
                         }
                         let rar = match &self.rar_tool {
-                            Some(t) => format!("RAR files open with {}", t.display()),
-                            None => "RAR files need 7-Zip or WinRAR installed".to_string(),
+                            Some(tool) => t!("setup-rar-tool", tool = tool.display().to_string()),
+                            None => t!("setup-rar-missing"),
                         };
                         ui.label(
                             RichText::new(rar)
@@ -2141,9 +2249,9 @@ impl App {
                                 .font(theme::font(12.0)),
                         );
                         ui.add_space(8.0);
-                        ui.checkbox(&mut self.settings.raw_irc, "Show raw IRC lines in the log");
+                        ui.checkbox(&mut self.settings.raw_irc, t!("setup-raw-irc"));
                         ui.add_space(8.0);
-                        if ui.button("CLOSE").clicked() {
+                        if ui.button(t!("dialog-close")).clicked() {
                             done = true;
                         }
                     }
@@ -2152,10 +2260,10 @@ impl App {
                     } => {
                         title(
                             ui,
-                            if form.id.is_some() {
-                                "EDIT FTP SERVER"
+                            &if form.id.is_some() {
+                                t!("server-edit-title")
                             } else {
-                                "ADD FTP SERVER"
+                                t!("server-add-title")
                             },
                         );
                         egui::Grid::new("server-form")
@@ -2180,19 +2288,28 @@ impl App {
                                         ui.end_row();
                                         r
                                     };
-                                let r = field(ui, "NAME", &mut form.name, "My Xbox", false);
+                                let r = field(
+                                    ui,
+                                    &t!("server-name"),
+                                    &mut form.name,
+                                    &t!("server-default-name"),
+                                    false,
+                                );
                                 if focus {
                                     r.request_focus();
                                 }
-                                field(ui, "ADDRESS", &mut form.host, "192.168.1.40", false);
-                                field(ui, "PORT", &mut form.port, "21", false);
-                                field(ui, "USER", &mut form.user, "anonymous", false);
-                                field(ui, "PASSWORD", &mut form.password, "", true);
+                                field(
+                                    ui,
+                                    &t!("server-address"),
+                                    &mut form.host,
+                                    "192.168.1.40",
+                                    false,
+                                );
+                                field(ui, &t!("server-port"), &mut form.port, "21", false);
+                                field(ui, &t!("server-user"), &mut form.user, "anonymous", false);
+                                field(ui, &t!("server-password"), &mut form.password, "", true);
                             });
-                        ui.checkbox(
-                            &mut form.fatx,
-                            "Xbox (FATX): names copied here fit 42 characters",
-                        );
+                        ui.checkbox(&mut form.fatx, t!("server-fatx"));
                         if form.id.is_none() {
                             ui.add_space(4.0);
                             if let Some(a) = scan_section(ui, form) {
@@ -2200,17 +2317,14 @@ impl App {
                             }
                         }
                         ui.label(
-                            RichText::new(
-                                "A softmodded Xbox usually takes user xbox, password xbox. \
-                                 The password is kept in your system keychain.",
-                            )
-                            .color(theme::p().dim)
-                            .font(theme::font(12.0)),
+                            RichText::new(t!("server-help"))
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
                         );
                         if let Some(e) = &form.error {
                             ui.label(RichText::new(format!("⚠ {e}")).color(theme::p().amber));
                         }
-                        let (ok, cancel) = buttons(ui, "SAVE");
+                        let (ok, cancel) = buttons(ui, &t!("dialog-save"), &cancel_text);
                         if ok || ui.input(|i| i.key_pressed(Key::Enter)) {
                             server_action = Some(ServerAction::Save);
                         }
@@ -2219,9 +2333,9 @@ impl App {
                         }
                     }
                     Dialog::Servers { form: None, .. } => {
-                        title(ui, "FTP SERVERS");
+                        title(ui, &t!("servers-title"));
                         if self.servers.is_empty() {
-                            ui.label(RichText::new("No servers saved yet.").color(theme::p().dim));
+                            ui.label(RichText::new(t!("servers-none")).color(theme::p().dim));
                         }
                         for srv in &self.servers {
                             ui.horizontal(|ui| {
@@ -2233,10 +2347,10 @@ impl App {
                                         .color(theme::p().dim),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("DELETE").clicked() {
+                                    if ui.small_button(t!("servers-delete")).clicked() {
                                         server_action = Some(ServerAction::Delete(srv.id.clone()));
                                     }
-                                    if ui.small_button("EDIT").clicked() {
+                                    if ui.small_button(t!("servers-edit")).clicked() {
                                         server_action = Some(ServerAction::Edit(srv.id.clone()));
                                     }
                                 });
@@ -2244,10 +2358,10 @@ impl App {
                         }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
-                            if ui.button("+ ADD").clicked() {
+                            if ui.button(t!("servers-add")).clicked() {
                                 server_action = Some(ServerAction::Add);
                             }
-                            if ui.button("CLOSE").clicked() {
+                            if ui.button(t!("dialog-close")).clicked() {
                                 done = true;
                             }
                         });
@@ -2499,9 +2613,13 @@ impl QueueCounts {
     }
 
     fn summary(&self) -> String {
-        format!(
-            "{} active · {} waiting · {} retrying · {} failed · {} done",
-            self.active, self.waiting, self.retrying, self.failed, self.done
+        t!(
+            "queue-summary",
+            active = self.active,
+            waiting = self.waiting,
+            retrying = self.retrying,
+            failed = self.failed,
+            done = self.done
         )
     }
 }
@@ -2510,7 +2628,75 @@ impl QueueCounts {
 /// a shorter or cleaner one).
 fn renamed(job: &Job) -> Option<String> {
     let (from, to) = (job.src.name(), job.dst.name());
-    (from != to && job.dst.remote().is_some()).then(|| format!("  ⚠ FATX: saved as {to}"))
+    (from != to && job.dst.remote().is_some())
+        .then(|| format!("  {}", t!("job-renamed", name = to)))
+}
+
+/// The function-key cells' widths: each its natural width, sharing out any
+/// room to spare evenly; when there isn't enough, shorter cells keep theirs
+/// and the longest ones give up room until it fits.
+fn key_widths(natural: &[f32], total: f32) -> Vec<f32> {
+    let n = natural.len() as f32;
+    let sum: f32 = natural.iter().sum();
+    if sum <= total {
+        let extra = (total - sum) / n;
+        return natural.iter().map(|w| w + extra).collect();
+    }
+    // Find the cap c with sum(min(w, c)) == total.
+    let mut sorted = natural.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let mut rest = total;
+    let mut left = n;
+    let mut cap = total / n;
+    for w in &sorted {
+        let even = rest / left;
+        if *w <= even {
+            rest -= w;
+            left -= 1.0;
+        } else {
+            cap = even;
+            break;
+        }
+    }
+    natural.iter().map(|w| w.min(cap)).collect()
+}
+
+/// A queue state's word: ACTIVE, WAIT and so on.
+fn state_label(state: &JobState) -> String {
+    match state {
+        JobState::Active { .. } => t!("job-active"),
+        JobState::Verifying { .. } => t!("job-check"),
+        JobState::Extracting { .. } => t!("job-unpack"),
+        JobState::Waiting => t!("job-wait"),
+        JobState::Retrying { .. } => t!("job-retry"),
+        JobState::Failed(_) => t!("job-failed"),
+        JobState::Done(_) => t!("job-done"),
+        JobState::Cancelled => t!("job-cancelled"),
+    }
+}
+
+/// Room for the widest state word in the current language, and a gap.
+fn state_column_width(ui: &egui::Ui) -> f32 {
+    let words = [
+        t!("job-active"),
+        t!("job-check"),
+        t!("job-unpack"),
+        t!("job-wait"),
+        t!("job-retry"),
+        t!("job-failed"),
+        t!("job-done"),
+        t!("job-cancelled"),
+    ];
+    let widest = words
+        .into_iter()
+        .map(|w| {
+            ui.painter()
+                .layout_no_wrap(w, theme::bold(13.0), Color32::WHITE)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    (widest + 18.0).max(86.0)
 }
 
 /// Draws one queue line; true if its cancel button was clicked.
@@ -2519,34 +2705,35 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
         ui.allocate_exact_size(vec2(ui.available_width(), QUEUE_ROW_H), Sense::hover());
     match &job.check {
         Check::Passed(how) => {
-            resp.on_hover_text(format!("Checked: {how}"));
+            resp.on_hover_text(t!("job-checked", how = how.clone()));
         }
         Check::Failed(why) => {
-            resp.on_hover_text(format!("Checksum: {why}"));
+            resp.on_hover_text(t!("job-checksum-failed", why = why.clone()));
         }
         Check::NotYet | Check::Unlisted => {}
     }
     let painter = ui.painter();
     let font = theme::font(13.0);
-    let (label, fg, bar) = match &job.state {
-        JobState::Active { .. } => ("ACTIVE", theme::p().green, theme::p().green),
-        JobState::Verifying { .. } => ("CHECK", theme::p().bright, theme::p().bright),
-        JobState::Extracting { .. } => ("UNPACK", theme::p().bright, theme::p().bright),
-        JobState::Waiting => ("WAIT", theme::p().green, theme::p().green),
-        JobState::Retrying { .. } => ("RETRY", theme::p().amber, theme::p().amber),
-        JobState::Failed(_) => ("FAILED", theme::p().orange, theme::p().orange),
-        JobState::Done(_) => ("DONE", theme::p().dim, theme::p().dim),
-        JobState::Cancelled => ("CANCEL", theme::p().dim, theme::p().dim),
+    let label = state_label(&job.state);
+    let (fg, bar) = match &job.state {
+        JobState::Active { .. } => (theme::p().green, theme::p().green),
+        JobState::Verifying { .. } | JobState::Extracting { .. } => {
+            (theme::p().bright, theme::p().bright)
+        }
+        JobState::Waiting => (theme::p().green, theme::p().green),
+        JobState::Retrying { .. } => (theme::p().amber, theme::p().amber),
+        JobState::Failed(_) => (theme::p().orange, theme::p().orange),
+        JobState::Done(_) | JobState::Cancelled => (theme::p().dim, theme::p().dim),
     };
     let (pct, info) = match &job.state {
-        JobState::Active { .. } if job.is_dir => (0.0, "listing folder".to_string()),
+        JobState::Active { .. } if job.is_dir => (0.0, t!("job-listing")),
         JobState::Verifying { done, total } => {
             let pct = if *total > 0 {
                 *done as f32 / *total as f32
             } else {
                 0.0
             };
-            (pct, "checking checksum".to_string())
+            (pct, t!("job-checking"))
         }
         JobState::Extracting { done, total } => {
             let pct = if *total > 0 {
@@ -2555,9 +2742,9 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
                 0.0
             };
             let info = if *total > 0 {
-                format!("unpacking {}", theme::size(*total))
+                t!("job-unpacking-size", size = theme::size(*total))
             } else {
-                "unpacking".to_string()
+                t!("job-unpacking")
             };
             (pct, info)
         }
@@ -2575,8 +2762,11 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
             };
             let eta = if *rate > 1.0 && total > done {
                 format!(
-                    "  ETA {}",
-                    theme::duration(((total - done) as f64 / rate) as u64)
+                    "  {}",
+                    t!(
+                        "job-eta",
+                        time = theme::duration(((total - done) as f64 / rate) as u64)
+                    )
                 )
             } else {
                 String::new()
@@ -2584,7 +2774,7 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
             let arrow = if *upload { "↑" } else { "↓" };
             (pct, format!("{arrow} {}{eta}", theme::rate(*rate)))
         }
-        JobState::Waiting => (0.0, "queued".into()),
+        JobState::Waiting => (0.0, t!("job-queued")),
         JobState::Retrying {
             attempt, retry_at, ..
         } => {
@@ -2592,17 +2782,19 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
                 .duration_since(SystemTime::now())
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let attempt: u32 = attempt + 1;
             (
                 0.0,
-                format!(
-                    "attempt {}/{} in {secs}s",
-                    attempt + 1,
-                    larnax_core::engine::MAX_ATTEMPTS
+                t!(
+                    "job-attempt",
+                    attempt = attempt,
+                    max = larnax_core::engine::MAX_ATTEMPTS,
+                    seconds = secs
                 ),
             )
         }
         JobState::Failed(e) => (0.0, e.clone()),
-        JobState::Done(_) if job.is_dir => (1.0, "folder queued".into()),
+        JobState::Done(_) if job.is_dir => (1.0, t!("job-folder-queued")),
         JobState::Done(bytes) => {
             let check = match &job.check {
                 Check::Passed(how) => {
@@ -2610,9 +2802,12 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
                 }
                 _ => String::new(),
             };
-            (1.0, format!("done {}{check}", theme::size(*bytes)))
+            (
+                1.0,
+                format!("{}{check}", t!("job-done-size", size = theme::size(*bytes))),
+            )
         }
-        JobState::Cancelled => (0.0, "cancelled".into()),
+        JobState::Cancelled => (0.0, t!("job-cancelled-info")),
     };
 
     let x = rect.left();
@@ -2627,8 +2822,9 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
         Pos2::new(pct_x - pct_w - 14.0 - bar_w, cy - 5.0),
         vec2(bar_w, 10.0),
     );
+    let state_w = state_column_width(ui);
     let name_r = Rect::from_min_max(
-        Pos2::new(x + 86.0, rect.top()),
+        Pos2::new(x + state_w, rect.top()),
         Pos2::new(bar_r.left() - 14.0, rect.bottom()),
     );
 
@@ -2700,7 +2896,7 @@ fn queue_row(ui: &mut egui::Ui, job: &Job, route: &str, warn: Option<&str>) -> b
     );
     let resp = ui
         .interact(cancel_r, Id::unique(("cancel", job.id)), Sense::click())
-        .on_hover_text("Cancel");
+        .on_hover_text(t!("queue-cancel"));
     painter.text(
         cancel_r.center(),
         Align2::CENTER_CENTER,
@@ -2762,7 +2958,7 @@ fn paint_overlay(
     painter.text(
         Pos2::new(c.x, block.top() + 58.0),
         Align2::CENTER_CENTER,
-        "OPEN THE CHEST. EMBRACE THE MADNESS.",
+        t!("connect-motto").to_uppercase(),
         theme::font(13.0),
         theme::p().dim,
     );
@@ -2794,10 +2990,11 @@ fn paint_overlay(
         y += 20.0;
     }
     let hint = if o.failed {
-        "R RETRY · ESC OR CLICK TO SKIP"
+        t!("connect-hint-failed")
     } else {
-        "ESC OR CLICK TO SKIP · THE CONNECTION CARRIES ON"
-    };
+        t!("connect-hint")
+    }
+    .to_uppercase();
     painter.text(
         Pos2::new(c.x, block.bottom()),
         Align2::CENTER_BOTTOM,
@@ -2816,12 +3013,12 @@ fn title(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
 }
 
-fn buttons(ui: &mut egui::Ui, ok: &str) -> (bool, bool) {
+fn buttons(ui: &mut egui::Ui, ok: &str, cancel: &str) -> (bool, bool) {
     ui.add_space(10.0);
     let mut r = (false, false);
     ui.horizontal(|ui| {
         r.0 = ui.button(ok).clicked();
-        r.1 = ui.button("CANCEL").clicked();
+        r.1 = ui.button(cancel).clicked();
     });
     r
 }
@@ -2856,17 +3053,17 @@ fn scan_section(ui: &mut egui::Ui, form: &mut ServerForm) -> Option<ServerAction
     ui.horizontal(|ui| {
         let running = matches!(form.scan, Some(Scan::Running));
         if ui
-            .add_enabled(!running, egui::Button::new("SCAN LAN"))
-            .on_hover_text("Look for FTP servers, such as a softmodded Xbox, on this network")
+            .add_enabled(!running, egui::Button::new(t!("scan-button")))
+            .on_hover_text(t!("scan-tooltip"))
             .clicked()
         {
             action = Some(ServerAction::Scan);
         }
         let note = match &form.scan {
-            None => "finds Xboxes and other FTP servers on this network".to_string(),
-            Some(Scan::Running) => "scanning…".to_string(),
-            Some(Scan::Done(f)) if f.is_empty() => "no FTP servers answered".to_string(),
-            Some(Scan::Done(f)) => format!("{} found · pick one to fill in the form", f.len()),
+            None => t!("scan-idle"),
+            Some(Scan::Running) => t!("scan-running"),
+            Some(Scan::Done(f)) if f.is_empty() => t!("scan-none"),
+            Some(Scan::Done(f)) => t!("scan-found", n = f.len()),
             Some(Scan::Failed(e)) => format!("⚠ {e}"),
         };
         ui.label(
@@ -2909,9 +3106,9 @@ fn scan_section(ui: &mut egui::Ui, form: &mut ServerForm) -> Option<ServerAction
         form.host = f.ip.to_string();
         form.port = f.port.to_string();
         form.fatx = f.xbox;
-        if form.name.trim().is_empty() || form.name == "My Xbox" {
+        if form.name.trim().is_empty() || form.name == t!("server-default-name") {
             form.name = if f.xbox {
-                "My Xbox".into()
+                t!("server-default-name")
             } else {
                 String::new()
             };
@@ -2922,4 +3119,22 @@ fn scan_section(ui: &mut egui::Ui, form: &mut ServerForm) -> Option<ServerAction
         }
     }
     action
+}
+
+#[cfg(test)]
+mod key_width_tests {
+    use super::key_widths;
+
+    #[test]
+    fn spare_room_is_shared_evenly() {
+        assert_eq!(key_widths(&[10.0, 20.0], 40.0), vec![15.0, 25.0]);
+    }
+
+    #[test]
+    fn when_short_the_longest_give_way() {
+        let w = key_widths(&[10.0, 50.0, 60.0], 90.0);
+        assert_eq!(w[0], 10.0);
+        assert!((w.iter().sum::<f32>() - 90.0).abs() < 1e-3);
+        assert_eq!(w[1], w[2]);
+    }
 }

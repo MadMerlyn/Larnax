@@ -1,0 +1,182 @@
+# Larnax: Deutsch. Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Wechseln
+key-rename = Umbenennen
+key-copy = Kopieren
+key-mkdir = MkDir
+key-delete = Löschen
+key-filter = Filter
+key-log = Protokoll
+key-setup = Optionen
+key-quit = Beenden
+
+## Connect screen (shown in capitals)
+
+connect-motto = Öffne die Truhe. Umarme den Wahnsinn.
+connect-reaching = frage EFnet nach einem Xbins-Login
+connect-dialing = wähle { $server }
+connect-answered = { $server } antwortet ({ $seconds }s)
+connect-registered = angemeldet auf { $server } als { $nick }
+connect-joined = #xbins auf { $server } betreten
+connect-asked = Bot auf { $server } um einen Login gebeten
+connect-logged-in = eingeloggt als { $user }
+connect-failed = Verbindung fehlgeschlagen: { $error }
+connect-listing-failed = Auflisten fehlgeschlagen: { $error }
+connect-open = die Truhe ist offen
+connect-retrying = neuer Versuch
+connect-hint = Esc oder Klick zum Überspringen · die Verbindung läuft weiter
+connect-hint-failed = R neuer Versuch · Esc oder Klick zum Überspringen
+
+## Header
+
+status-online = XBINS ONLINE
+status-connecting = VERBINDE
+status-error = XBINS FEHLER
+status-off = XBINS AUS
+status-paused = PAUSIERT
+
+## Panes
+
+pane-local = LOKAL
+pane-this-pc = DIESER PC
+pane-add-server = + FTP-SERVER HINZUFÜGEN
+pane-manage-servers = SERVER VERWALTEN
+pane-choose-folder = Ordner wählen
+pane-filter = Filter
+pane-col-name = NAME
+pane-col-size = GRÖSSE
+pane-col-date = DATUM
+pane-listing = LADE { $path }
+pane-items =
+    { $n ->
+        [one] 1 Eintrag
+       *[other] { $n } Einträge
+    }
+pane-marked = { $n } markiert
+pane-shown = { $n } angezeigt
+pane-read-only = schreibgeschützt
+pane-listed-now = eben aktualisiert
+pane-listed-ago = vor { $minutes } Min. aktualisiert
+pane-title-id = { $title } · Titel-ID { $id }
+pane-fatx-becomes = { $why }: wird auf { $target } zu { $name }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 kopiert die Datei in den anderen Bereich
+hint-open-file = Dateien vorerst über den Dateimanager öffnen
+why-xbins-read-only = Xbins ist schreibgeschützt
+why-pick-folder = zuerst einen Ordner wählen
+why-local-to-local = Kopieren zwischen lokalen Ordnern kann Larnax noch nicht
+why-open-folders = zuerst in beiden Bereichen einen Ordner öffnen
+queued-items =
+    { $n ->
+        [one] 1 Eintrag eingereiht → { $target }
+       *[other] { $n } Einträge eingereiht → { $target }
+    }
+password-not-saved = Passwort nicht gespeichert: { $error }
+
+## Queue
+
+queue-title = WARTESCHLANGE
+queue-summary = { $active } aktiv · { $waiting } wartend · { $retrying } erneut · { $failed } fehlgeschlagen · { $done } fertig
+queue-log = PROTOKOLL
+queue-clear-done = FERTIGE ENTFERNEN
+queue-retry-failed = FEHLER WIEDERHOLEN
+queue-pause-all = ALLE ANHALTEN
+queue-resume-all = ALLE FORTSETZEN
+queue-empty = Warteschlange leer · etwas auf Xbins wählen und F5 drücken
+queue-cancel = Abbrechen
+
+job-active = AKTIV
+job-check = PRÜFEN
+job-unpack = ENTPACKEN
+job-wait = WARTEN
+job-retry = ERNEUT
+job-failed = FEHLER
+job-done = FERTIG
+job-cancelled = ABBRUCH
+
+job-listing = lese Ordner
+job-checking = prüfe Prüfsumme
+job-unpacking = entpacke
+job-unpacking-size = entpacke { $size }
+job-eta = noch { $time }
+job-queued = eingereiht
+job-attempt = Versuch { $attempt }/{ $max } in { $seconds }s
+job-folder-queued = Ordner eingereiht
+job-done-size = fertig { $size }
+job-cancelled-info = abgebrochen
+job-renamed = ⚠ FATX: gespeichert als { $name }
+job-checked = Geprüft: { $how }
+job-checksum-failed = Prüfsumme: { $why }
+
+## Dialogs
+
+dialog-mkdir = ORDNER ANLEGEN
+dialog-make = ANLEGEN
+dialog-rename = UMBENENNEN
+dialog-delete = LÖSCHEN
+dialog-delete-items =
+    { $n ->
+        [one] 1 Eintrag
+       *[other] { $n } Einträge
+    }
+dialog-delete-confirm = { $what } löschen? Ordner werden mit ihrem ganzen Inhalt gelöscht.
+dialog-cancel = ABBRECHEN
+dialog-close = SCHLIESSEN
+dialog-save = SPEICHERN
+
+## Setup
+
+setup-title = OPTIONEN
+setup-language = SPRACHE
+setup-language-system = SYSTEM
+setup-language-note = Die Übersetzungen sind neu: Korrekturen gern auf GitHub.
+setup-theme = DARSTELLUNG
+theme-dark = DUNKEL
+theme-paper = PAPIER
+theme-lcd = LCD
+theme-system = SYSTEM
+setup-motion = BEWEGUNG
+motion-full = VOLL
+motion-subtle = DEZENT
+motion-off = AUS
+setup-reduce-motion = Im System sind Animationen aus, daher steht der Regen still.
+setup-sound = Einwahlgeräusch beim Verbinden
+setup-test = TEST
+setup-archives = ARCHIVE
+setup-extract = zip-, 7z- und rar-Dateien nach dem Herunterladen entpacken
+setup-delete-archives = Danach das Archiv löschen (Downloads auf diesen Computer)
+setup-checksums = PRÜFSUMMEN
+setup-verify = Downloads mit .sfv-, .md5- und .sha-Dateien daneben prüfen
+setup-rar-tool = RAR-Dateien öffnet { $tool }
+setup-rar-missing = Für RAR-Dateien muss 7-Zip oder WinRAR installiert sein
+setup-raw-irc = Rohe IRC-Zeilen im Protokoll zeigen
+
+## FTP servers
+
+servers-title = FTP-SERVER
+servers-none = Noch keine Server gespeichert.
+servers-edit = BEARBEITEN
+servers-delete = LÖSCHEN
+servers-add = + NEU
+server-add-title = FTP-SERVER HINZUFÜGEN
+server-edit-title = FTP-SERVER BEARBEITEN
+server-name = NAME
+server-address = ADRESSE
+server-port = PORT
+server-user = BENUTZER
+server-password = PASSWORT
+server-default-name = Meine Xbox
+server-fatx = Xbox (FATX): hierher kopierte Namen passen in 42 Zeichen
+server-help = Eine gemoddete Xbox nimmt meist Benutzer xbox, Passwort xbox. Das Passwort liegt im Schlüsselbund des Systems.
+server-error-address = die Adresse fehlt
+server-error-port = der Port muss eine Zahl von 1 bis 65535 sein
+scan-button = LAN DURCHSUCHEN
+scan-tooltip = Nach FTP-Servern wie einer gemoddeten Xbox in diesem Netzwerk suchen
+scan-idle = findet Xboxen und andere FTP-Server in diesem Netzwerk
+scan-running = suche…
+scan-none = kein FTP-Server hat geantwortet
+scan-found = { $n } gefunden · einen wählen, um das Formular auszufüllen

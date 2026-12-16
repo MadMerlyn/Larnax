@@ -38,6 +38,8 @@ pub struct Settings {
     pub show_log: bool,
     pub panes: [PaneSettings; 2],
     pub queue_height: f32,
+    /// The interface language's code, or `None` to follow the system.
+    pub language: Option<String>,
 }
 
 impl Default for PaneSettings {
@@ -73,6 +75,7 @@ impl Default for Settings {
                 },
             ],
             queue_height: 220.0,
+            language: None,
         }
     }
 }

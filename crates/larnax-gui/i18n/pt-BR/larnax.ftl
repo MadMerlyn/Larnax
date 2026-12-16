@@ -1,0 +1,190 @@
+# Larnax: Português (Brasil). Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Painel
+key-rename = Renomear
+key-copy = Copiar
+key-mkdir = MkDir
+key-delete = Excluir
+key-filter = Filtro
+key-log = Registro
+key-setup = Opções
+key-quit = Sair
+
+## Connect screen (shown in capitals)
+
+connect-motto = Abra o baú. Abrace a loucura.
+connect-reaching = pedindo ao EFnet um acesso ao Xbins
+connect-dialing = discando para { $server }
+connect-answered = { $server } respondeu ({ $seconds }s)
+connect-registered = registrado em { $server } como { $nick }
+connect-joined = entrou em #xbins no { $server }
+connect-asked = acesso pedido ao bot no { $server }
+connect-logged-in = conectado como { $user }
+connect-failed = falha na conexão: { $error }
+connect-listing-failed = falha ao listar: { $error }
+connect-open = o baú está aberto
+connect-retrying = tentando de novo
+connect-hint = Esc ou clique para pular · a conexão continua
+connect-hint-failed = R tentar de novo · Esc ou clique para pular
+
+## Header
+
+status-online = XBINS ONLINE
+status-connecting = CONECTANDO
+status-error = ERRO NO XBINS
+status-off = XBINS DESLIGADO
+status-paused = PAUSADO
+
+## Panes
+
+pane-local = LOCAL
+pane-this-pc = ESTE PC
+pane-add-server = + ADICIONAR SERVIDOR FTP
+pane-manage-servers = GERENCIAR SERVIDORES
+pane-choose-folder = Escolher uma pasta
+pane-filter = filtro
+pane-col-name = NOME
+pane-col-size = TAMANHO
+pane-col-date = DATA
+pane-listing = LISTANDO { $path }
+pane-items =
+    { $n ->
+        [one] { $n } item
+       *[other] { $n } itens
+    }
+pane-marked =
+    { $n ->
+        [one] { $n } marcado
+       *[other] { $n } marcados
+    }
+pane-shown =
+    { $n ->
+        [one] { $n } visível
+       *[other] { $n } visíveis
+    }
+pane-read-only = somente leitura
+pane-listed-now = listado agora
+pane-listed-ago = listado há { $minutes } min
+pane-title-id = { $title } · ID do título { $id }
+pane-fatx-becomes = { $why }: no { $target } vira { $name }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 copia para o outro painel
+hint-open-file = por enquanto, os arquivos abrem pelo gerenciador de arquivos
+why-xbins-read-only = o Xbins é somente leitura
+why-pick-folder = escolha uma pasta primeiro
+why-local-to-local = o Larnax ainda não copia entre pastas locais
+why-open-folders = abra uma pasta nos dois painéis primeiro
+queued-items =
+    { $n ->
+        [one] { $n } item na fila → { $target }
+       *[other] { $n } itens na fila → { $target }
+    }
+password-not-saved = senha não salva: { $error }
+
+## Queue
+
+queue-title = FILA
+queue-summary = { $active } ativos · { $waiting } esperando · { $retrying } repetindo · { $failed } com falha · { $done } prontos
+queue-log = REGISTRO
+queue-clear-done = LIMPAR PRONTOS
+queue-retry-failed = REPETIR FALHAS
+queue-pause-all = PAUSAR TUDO
+queue-resume-all = RETOMAR TUDO
+queue-empty = fila vazia · escolha algo no Xbins e aperte F5
+queue-cancel = Cancelar
+
+job-active = ATIVO
+job-check = CONFERE
+job-unpack = EXTRAI
+job-wait = ESPERA
+job-retry = REPETE
+job-failed = FALHOU
+job-done = PRONTO
+job-cancelled = CANCELADO
+
+job-listing = listando pasta
+job-checking = conferindo checksum
+job-unpacking = extraindo
+job-unpacking-size = extraindo { $size }
+job-eta = faltam { $time }
+job-queued = na fila
+job-attempt = tentativa { $attempt }/{ $max } em { $seconds }s
+job-folder-queued = pasta na fila
+job-done-size = pronto { $size }
+job-cancelled-info = cancelado
+job-renamed = ⚠ FATX: salvo como { $name }
+job-checked = Conferido: { $how }
+job-checksum-failed = Checksum: { $why }
+
+## Dialogs
+
+dialog-mkdir = CRIAR PASTA
+dialog-make = CRIAR
+dialog-rename = RENOMEAR
+dialog-delete = EXCLUIR
+dialog-delete-items =
+    { $n ->
+        [one] { $n } item
+       *[other] { $n } itens
+    }
+dialog-delete-confirm = Excluir { $what }? As pastas vão junto com tudo o que têm dentro.
+dialog-cancel = CANCELAR
+dialog-close = FECHAR
+dialog-save = SALVAR
+
+## Setup
+
+setup-title = OPÇÕES
+setup-language = IDIOMA
+setup-language-system = SISTEMA
+setup-language-note = As traduções são novas: correções são bem-vindas no GitHub.
+setup-theme = TEMA
+theme-dark = ESCURO
+theme-paper = PAPEL
+theme-lcd = LCD
+theme-system = SISTEMA
+setup-motion = MOVIMENTO
+motion-full = COMPLETO
+motion-subtle = SUAVE
+motion-off = DESLIGADO
+setup-reduce-motion = O sistema está com as animações desligadas, então a chuva fica parada.
+setup-sound = Som de discagem na tela de conexão
+setup-test = TESTAR
+setup-archives = ARQUIVOS COMPACTADOS
+setup-extract = Extrair arquivos zip, 7z e rar depois de baixar
+setup-delete-archives = Depois, excluir o compactado (downloads para este computador)
+setup-checksums = CHECKSUMS
+setup-verify = Conferir os downloads com os arquivos .sfv, .md5 e .sha ao lado deles
+setup-rar-tool = Arquivos RAR abrem com { $tool }
+setup-rar-missing = Arquivos RAR precisam do 7-Zip ou WinRAR instalado
+setup-raw-irc = Mostrar as linhas IRC brutas no registro
+
+## FTP servers
+
+servers-title = SERVIDORES FTP
+servers-none = Nenhum servidor salvo ainda.
+servers-edit = EDITAR
+servers-delete = EXCLUIR
+servers-add = + ADICIONAR
+server-add-title = ADICIONAR SERVIDOR FTP
+server-edit-title = EDITAR SERVIDOR FTP
+server-name = NOME
+server-address = ENDEREÇO
+server-port = PORTA
+server-user = USUÁRIO
+server-password = SENHA
+server-default-name = Meu Xbox
+server-fatx = Xbox (FATX): nomes copiados para cá cabem em 42 caracteres
+server-help = Um Xbox com softmod costuma usar usuário xbox e senha xbox. A senha fica guardada no chaveiro do sistema.
+server-error-address = falta o endereço
+server-error-port = a porta deve ser um número de 1 a 65535
+scan-button = PROCURAR NA REDE
+scan-tooltip = Procurar servidores FTP, como um Xbox com softmod, nesta rede
+scan-idle = encontra Xbox e outros servidores FTP nesta rede
+scan-running = procurando…
+scan-none = nenhum servidor FTP respondeu
+scan-found = { $n } encontrados · escolha um para preencher o formulário

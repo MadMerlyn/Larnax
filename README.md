@@ -19,7 +19,7 @@ connect screen shows the handshake as it happens:
 
 ![The connect screen: code rain, the IRC handshake (sped up), then the panes](docs/connect.gif)
 
-**Status:** early testing (0.3). It works with Xbins, plain FTP servers and softmodded Xboxes;
+**Status:** early testing (0.4). It works with Xbins, plain FTP servers and softmodded Xboxes;
 expect rough edges, and please report what you find. Testers: the [test checklist](docs/TESTING.md)
 lists what to try and how to report problems.
 
@@ -116,6 +116,21 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
 | F9 | Setup (theme, motion, sound, archives) |
 | F10 | Quit |
+
+## Languages
+
+The interface is in English, German, Spanish, French, Italian, Polish, Brazilian Portuguese
+and Russian. Larnax follows your system's language; Setup (F9) → Language picks another.
+The log stays in English, since that's what goes into bug reports.
+
+The translations are drafts, so corrections from native speakers are very welcome. Each language
+is one file, `crates/larnax-gui/i18n/<language>/larnax.ftl`, in
+[Fluent](https://projectfluent.org) format, and English (`i18n/en-US/larnax.ftl`) is the
+reference. To fix a translation, edit its file; to add a language, copy the English file into a
+new folder named after the language's code (for example `nl` or `pt-PT`), translate the text
+after each `=`, and add the language to `LANGUAGES` in `crates/larnax-gui/src/i18n.rs`.
+`cargo test` checks that every file has every message with the same `{ $placeholders }`.
+Japanese, Chinese and Korean need an extra font and are planned for a later release.
 
 ## Credits
 

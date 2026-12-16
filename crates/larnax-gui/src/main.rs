@@ -3,6 +3,10 @@
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+// First, so its t! macro is in scope in every module after it.
+#[macro_use]
+mod i18n;
+
 mod app;
 mod pane;
 mod rain;

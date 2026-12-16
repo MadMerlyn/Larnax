@@ -1,0 +1,193 @@
+# Larnax: Polski. Draft translation; corrections welcome.
+
+## Function-key bar
+
+key-pane = Panel
+key-rename = Zmień nazwę
+key-copy = Kopiuj
+key-mkdir = MkDir
+key-delete = Usuń
+key-filter = Filtr
+key-log = Dziennik
+key-setup = Ustawienia
+key-quit = Wyjdź
+
+## Connect screen (shown in capitals)
+
+connect-motto = Otwórz skrzynię. Przyjmij szaleństwo.
+connect-reaching = proszę EFnet o dostęp do Xbins
+connect-dialing = łączę z { $server }
+connect-answered = { $server } odpowiedział ({ $seconds }s)
+connect-registered = zarejestrowano na { $server } jako { $nick }
+connect-joined = dołączono do #xbins na { $server }
+connect-asked = poproszono bota o dostęp na { $server }
+connect-logged-in = zalogowano jako { $user }
+connect-failed = nie udało się połączyć: { $error }
+connect-listing-failed = nie udało się wylistować: { $error }
+connect-open = skrzynia jest otwarta
+connect-retrying = ponawiam
+connect-hint = Esc lub klik, aby pominąć · połączenie trwa dalej
+connect-hint-failed = R ponów · Esc lub klik, aby pominąć
+
+## Header
+
+status-online = XBINS ONLINE
+status-connecting = ŁĄCZENIE
+status-error = BŁĄD XBINS
+status-off = XBINS WYŁ.
+status-paused = WSTRZYMANE
+
+## Panes
+
+pane-local = LOKALNIE
+pane-this-pc = TEN KOMPUTER
+pane-add-server = + DODAJ SERWER FTP
+pane-manage-servers = ZARZĄDZAJ SERWERAMI
+pane-choose-folder = Wybierz folder
+pane-filter = filtr
+pane-col-name = NAZWA
+pane-col-size = ROZMIAR
+pane-col-date = DATA
+pane-listing = LISTOWANIE { $path }
+pane-items =
+    { $n ->
+        [one] { $n } element
+        [few] { $n } elementy
+       *[other] { $n } elementów
+    }
+pane-marked =
+    { $n ->
+        [one] { $n } zaznaczony
+       *[other] { $n } zaznaczonych
+    }
+pane-shown =
+    { $n ->
+        [one] { $n } widoczny
+       *[other] { $n } widocznych
+    }
+pane-read-only = tylko do odczytu
+pane-listed-now = wylistowano przed chwilą
+pane-listed-ago = wylistowano { $minutes } min temu
+pane-title-id = { $title } · ID tytułu { $id }
+pane-fatx-becomes = { $why }: na { $target } stanie się { $name }
+
+## Hints and refusals (shown in the log)
+
+hint-copy-file = F5 kopiuje go do drugiego panelu
+hint-open-file = na razie pliki otwiera się z menedżera plików
+why-xbins-read-only = Xbins jest tylko do odczytu
+why-pick-folder = najpierw wybierz folder
+why-local-to-local = Larnax nie kopiuje jeszcze między folderami lokalnymi
+why-open-folders = najpierw otwórz folder w obu panelach
+queued-items =
+    { $n ->
+        [one] dodano { $n } element do kolejki → { $target }
+        [few] dodano { $n } elementy do kolejki → { $target }
+       *[other] dodano { $n } elementów do kolejki → { $target }
+    }
+password-not-saved = nie zapisano hasła: { $error }
+
+## Queue
+
+queue-title = KOLEJKA
+queue-summary = aktywne { $active } · czeka { $waiting } · ponawiane { $retrying } · błędy { $failed } · gotowe { $done }
+queue-log = DZIENNIK
+queue-clear-done = USUŃ GOTOWE
+queue-retry-failed = PONÓW BŁĘDNE
+queue-pause-all = WSTRZYMAJ
+queue-resume-all = WZNÓW
+queue-empty = kolejka pusta · wybierz coś na Xbins i naciśnij F5
+queue-cancel = Anuluj
+
+job-active = AKTYWNE
+job-check = SPRAWDZA
+job-unpack = ROZPAKUJE
+job-wait = CZEKA
+job-retry = PONÓW
+job-failed = BŁĄD
+job-done = GOTOWE
+job-cancelled = ANULOWANE
+
+job-listing = listowanie folderu
+job-checking = sprawdzanie sumy
+job-unpacking = rozpakowywanie
+job-unpacking-size = rozpakowywanie { $size }
+job-eta = zostało { $time }
+job-queued = w kolejce
+job-attempt = próba { $attempt }/{ $max } za { $seconds }s
+job-folder-queued = folder w kolejce
+job-done-size = gotowe { $size }
+job-cancelled-info = anulowano
+job-renamed = ⚠ FATX: zapisano jako { $name }
+job-checked = Sprawdzono: { $how }
+job-checksum-failed = Suma kontrolna: { $why }
+
+## Dialogs
+
+dialog-mkdir = NOWY FOLDER
+dialog-make = UTWÓRZ
+dialog-rename = ZMIEŃ NAZWĘ
+dialog-delete = USUŃ
+dialog-delete-items =
+    { $n ->
+        [one] { $n } element
+        [few] { $n } elementy
+       *[other] { $n } elementów
+    }
+dialog-delete-confirm = Usunąć { $what }? Foldery znikną razem z całą zawartością.
+dialog-cancel = ANULUJ
+dialog-close = ZAMKNIJ
+dialog-save = ZAPISZ
+
+## Setup
+
+setup-title = USTAWIENIA
+setup-language = JĘZYK
+setup-language-system = SYSTEMOWY
+setup-language-note = Tłumaczenia są nowe: poprawki mile widziane na GitHubie.
+setup-theme = MOTYW
+theme-dark = CIEMNY
+theme-paper = PAPIER
+theme-lcd = LCD
+theme-system = SYSTEMOWY
+setup-motion = RUCH
+motion-full = PEŁNY
+motion-subtle = SUBTELNY
+motion-off = WYŁ.
+setup-reduce-motion = System ma wyłączone animacje, więc deszcz stoi w miejscu.
+setup-sound = Dźwięk modemu na ekranie łączenia
+setup-test = TEST
+setup-archives = ARCHIWA
+setup-extract = Rozpakowuj pliki zip, 7z i rar po pobraniu
+setup-delete-archives = Potem usuń archiwum (pobrane na ten komputer)
+setup-checksums = SUMY KONTROLNE
+setup-verify = Sprawdzaj pobrane pliki z plikami .sfv, .md5 i .sha obok nich
+setup-rar-tool = Pliki RAR otwiera { $tool }
+setup-rar-missing = Pliki RAR wymagają zainstalowanego 7-Zip lub WinRAR
+setup-raw-irc = Pokazuj surowe linie IRC w dzienniku
+
+## FTP servers
+
+servers-title = SERWERY FTP
+servers-none = Nie zapisano jeszcze żadnych serwerów.
+servers-edit = EDYTUJ
+servers-delete = USUŃ
+servers-add = + DODAJ
+server-add-title = DODAJ SERWER FTP
+server-edit-title = EDYTUJ SERWER FTP
+server-name = NAZWA
+server-address = ADRES
+server-port = PORT
+server-user = UŻYTKOWNIK
+server-password = HASŁO
+server-default-name = Mój Xbox
+server-fatx = Xbox (FATX): kopiowane tu nazwy mieszczą się w 42 znakach
+server-help = Xbox z softmodem zwykle przyjmuje użytkownika xbox i hasło xbox. Hasło jest trzymane w pęku kluczy systemu.
+server-error-address = brak adresu
+server-error-port = port musi być liczbą od 1 do 65535
+scan-button = SKANUJ SIEĆ
+scan-tooltip = Szukaj serwerów FTP, takich jak Xbox z softmodem, w tej sieci
+scan-idle = znajduje Xboksy i inne serwery FTP w tej sieci
+scan-running = skanowanie…
+scan-none = żaden serwer FTP nie odpowiedział
+scan-found = znaleziono: { $n } · wybierz jeden, aby wypełnić formularz

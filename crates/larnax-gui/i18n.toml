@@ -1,0 +1,7 @@
+# Translations: Fluent files in i18n/<language>/larnax.ftl. English
+# (en-US) is the reference; every key the code uses must be in it.
+fallback_language = "en-US"
+
+[fluent]
+assets_dir = "i18n"
+domain = "larnax"
