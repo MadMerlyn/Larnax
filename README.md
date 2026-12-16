@@ -1,3 +1,5 @@
+<img src="packaging/icon/larnax-256.png" alt="" width="96" align="right">
+
 # Larnax
 
 **An Xbins client by Team Madmen.**
@@ -36,6 +38,8 @@ lists what to try and how to report problems.
 Builds for Windows, Linux and macOS are on the [Releases](https://github.com/MadMerlyn/Larnax/releases)
 page. They aren't signed yet: on Windows, SmartScreen may warn about an unknown publisher (choose
 **More info**, then **Run anyway**); on macOS, right-click Larnax.app and choose **Open** the first time.
+On Linux, run `./install.sh` in the unpacked folder to add Larnax to your app menu
+(`./install.sh --remove` takes it out again).
 
 ## Building
 

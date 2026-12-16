@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Larnax
+GenericName=Xbins client
+Comment=Browse and download from Xbins, and copy to a softmodded Xbox
+Exec=larnax
+Icon=larnax
+Terminal=false
+Categories=Network;FileTransfer;
+StartupWMClass=larnax

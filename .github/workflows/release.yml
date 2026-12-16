@@ -101,11 +101,15 @@ jobs:
             linux-x64)
               cp target/x86_64-unknown-linux-gnu/release/larnax \
                  target/x86_64-unknown-linux-gnu/release/larnax-cli "stage/$name/"
+              cp packaging/linux/larnax.desktop packaging/linux/install.sh "stage/$name/"
+              cp packaging/icon/larnax-256.png "stage/$name/larnax.png"
+              chmod +x "stage/$name/install.sh"
               tar -C stage -czf "dist/$name.tar.gz" "$name"
               ;;
             macos-universal)
               app="stage/$name/Larnax.app"
-              mkdir -p "$app/Contents/MacOS"
+              mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+              cp packaging/icon/larnax.icns "$app/Contents/Resources/larnax.icns"
               lipo -create -output "$app/Contents/MacOS/larnax" \
                 target/aarch64-apple-darwin/release/larnax \
                 target/x86_64-apple-darwin/release/larnax

@@ -16,6 +16,7 @@ Work through the sections that apply to you and tick each item that works; anyth
 - [ ] **macOS:** unzip, right-click Larnax.app → Open, and it starts (on both Apple Silicon and Intel if you have them).
 - [ ] **Linux:** unpack the tar.gz and run `./larnax`; note your distribution and desktop (X11 or Wayland).
 - [ ] The window opens without errors, text is sharp, and nothing is cut off at your screen's scaling.
+- [ ] The Larnax icon (green LAR/NAX, or LX when small) shows where your system shows app icons: the file in Explorer/Finder, the title bar, the taskbar or Dock, and Alt+Tab. On Linux, after `./install.sh`, Larnax is in the app menu with its icon, and the running window uses it too.
 - [ ] Quit with F10 and start again: the panes reopen where you left them.
 
 ## Connecting to Xbins

@@ -10,6 +10,8 @@
 	<string>org.teammadmen.larnax</string>
 	<key>CFBundleExecutable</key>
 	<string>larnax</string>
+	<key>CFBundleIconFile</key>
+	<string>larnax</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>
