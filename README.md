@@ -12,14 +12,14 @@ Larnax is a desktop client for [Xbins](https://xbins.org): it gets the FTP login
 the `#xbins` channel on EFnet for you, then lets you browse and download from the
 archive. It is a small native app with no runtime to install.
 
-![Larnax copying an app from Xbins straight to an Xbox](docs/main-window.png)
+![Larnax copying XBMC4Xbox from Xbins straight to an Xbox, whose apps show their titles and icons](docs/main-window.png)
 
 Connecting fetches the FTP login from the Xbins bot on IRC, which takes 20–40 seconds; the
 connect screen shows the handshake as it happens:
 
-![The connect screen: code rain, the IRC handshake, then the panes](docs/connect.gif)
+![The connect screen: code rain, the IRC handshake (sped up), then the panes](docs/connect.gif)
 
-**Status:** early testing (0.1). It works with Xbins, plain FTP servers and softmodded Xboxes;
+**Status:** early testing (0.3). It works with Xbins, plain FTP servers and softmodded Xboxes;
 expect rough edges, and please report what you find. Testers: the [test checklist](docs/TESTING.md)
 lists what to try and how to report problems.
 
