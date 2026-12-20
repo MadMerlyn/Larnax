@@ -159,6 +159,16 @@ Larnax is a ground-up rewrite inspired by [Pandora](https://github.com/Team-Resu
 and [Pandora V2](https://github.com/Team-Resurgent/Pandora-V2) by Team Resurgent (EqUiNoX et al.).
 The Xbins IRC handshake and the feature set are based on their work. No code was copied.
 
+Several features were designed after reading [XTP](https://github.com/husky3g/XTP) (GPL-3.0),
+an open-source FTP client for the original Xbox by husky3g: sending game disc images straight
+from the image, the saved games manager, the folder shortcuts, the homebrew store, updating
+from GitHub with a checksum, and a number of FTP and FATX fixes. They are written afresh in
+Rust; no XTP code was copied.
+
+The homebrew store (Ctrl+B) browses the Xbox Homebrew Store, the service that Team
+Resurgent's own console app uses (api.xboxhomebrew.store). Its programs belong to their
+authors, and Larnax is not affiliated with the store.
+
 The interface uses [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), and the code
 rain a subset of [M PLUS 1 Code](https://github.com/coz-m/MPLUS_FONTS), both under the
 SIL Open Font License 1.1 (see `crates/larnax-gui/assets/fonts/`). The connect screen's sounds
