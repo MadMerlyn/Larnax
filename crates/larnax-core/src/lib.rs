@@ -10,6 +10,7 @@ pub mod ftp;
 pub mod index;
 pub mod irc;
 pub mod lan;
+pub mod saves;
 pub mod xbe;
 pub mod xiso;
 

@@ -19,7 +19,7 @@ fastrand = "2.5.0"
 i18n-embed = { version = "0.16.0", features = ["fluent-system", "desktop-requester"] }
 i18n-embed-fl = "0.10.1"
 keyring = "4.2.0"
-larnax-core = { version = "0.5.3", path = "../larnax-core" }
+larnax-core = { version = "0.5.4", path = "../larnax-core" }
 rfd = "0.18.0"
 rodio = { version = "0.23.0", default-features = false, features = ["playback"] }
 rust-embed = "8.14.0"

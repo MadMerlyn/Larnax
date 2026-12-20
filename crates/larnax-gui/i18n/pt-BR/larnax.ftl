@@ -231,3 +231,72 @@ goto-kind-other = OUTRAS
 goto-new = NOVA
 goto-free = { $size } livres
 goto-why-xbox = ir para pasta (Ctrl+G) é para um painel que mostra um Xbox
+
+# saves
+
+key-saves = Saves
+saves-title = JOGOS SALVOS
+saves-pc = BIBLIOTECA DO PC
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = procurando saves…
+saves-reading = lendo { $done }/{ $total }
+saves-failed = não foi possível ler os saves
+saves-count = jogos: { $games } · saves: { $saves } · { $size }
+saves-selected = selecionados: { $n }
+saves-no-xbox = Nenhum Xbox aberto. Mostre um num painel e aperte ATUALIZAR.
+saves-none-yet = Ainda não há jogos salvos neste Xbox.
+saves-empty-pc = Ainda não há saves na biblioteca. Copie alguns do Xbox ou use ADICIONAR DE PASTA.
+saves-no-library = O Larnax não encontra sua pasta de configurações para guardar a biblioteca.
+saves-no-copy = SEM CÓPIA
+saves-copy-to-xbox = COPIAR PARA XBOX →
+saves-copy-to-pc = ← COPIAR PARA PC
+saves-delete = EXCLUIR
+saves-add = ADICIONAR DE PASTA
+saves-refresh = ATUALIZAR [^R]
+saves-help = Clique escolhe · Ctrl+clique adiciona · Shift+clique escolhe um trecho · a linha de um jogo escolhe todos os seus saves
+saves-copy-title = COPIAR SAVES
+saves-replace-title = SUBSTITUIR?
+saves-copy-confirm =
+    { $n ->
+        [one] Copiar { $n } save para { $target }?
+       *[other] Copiar { $n } saves para { $target }?
+    }
+saves-replace = Já estão lá e serão substituídos:
+saves-replace-button = SUBSTITUIR
+saves-copy = COPIAR
+saves-no-copy-warn =
+    { $n ->
+        [one] { $n } save está marcado SEM CÓPIA pelo jogo: o console pode recusá-lo.
+       *[other] { $n } saves estão marcados SEM CÓPIA pelos jogos: o console pode recusá-los.
+    }
+saves-delete-title = EXCLUIR SAVES
+saves-delete-confirm =
+    { $n ->
+        [one] Excluir { $n } save de { $place }?
+       *[other] Excluir { $n } saves de { $place }?
+    }
+saves-delete-xbox-warn = Isso os exclui no próprio Xbox. Não dá para desfazer.
+saves-import-title = ADICIONAR SAVES
+saves-import-found =
+    { $n ->
+        [one] { $n } save encontrado em { $path }:
+       *[other] { $n } saves encontrados em { $path }:
+    }
+saves-import-game-why =
+    { $n ->
+        [one] { $n } deles não diz a que jogo pertence. Digite o ID do jogo (no Xbox, a pasta acima do save):
+       *[other] { $n } deles não dizem a que jogo pertencem. Digite o ID do jogo (no Xbox, a pasta acima do save):
+    }
+saves-import-game = ID DO JOGO
+saves-import-game-hint = 8 dígitos hex, ex. 4D530004
+saves-import = ADICIONAR
+saves-and-more = …e mais { $n }
+saves-queued =
+    { $n ->
+        [one] { $n } save na fila — veja a fila
+       *[other] { $n } saves na fila — veja a fila
+    }
+saves-deleted = saves excluídos: { $n }
+saves-imported = saves adicionados à biblioteca: { $n }
+saves-import-none = nenhum jogo salvo encontrado em { $path }

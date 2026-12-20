@@ -229,3 +229,79 @@ goto-kind-other = OTHER
 goto-new = NEW
 goto-free = { $size } free
 goto-why-xbox = go to folder (Ctrl+G) is for a pane showing an Xbox
+
+# saves
+
+key-saves = Saves
+saves-title = SAVED GAMES
+saves-pc = PC LIBRARY
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = looking for saves…
+saves-reading = reading { $done }/{ $total }
+saves-failed = couldn't read the saves
+saves-count =
+    { $games ->
+        [one] 1 game
+       *[other] { $games } games
+    } · { $saves ->
+        [one] 1 save
+       *[other] { $saves } saves
+    } · { $size }
+saves-selected = { $n } selected
+saves-no-xbox = No Xbox is open. Show one in a pane, then press REFRESH.
+saves-none-yet = No saved games on this Xbox yet.
+saves-empty-pc = No saves in the library yet. Copy some from the Xbox, or use ADD FROM FOLDER.
+saves-no-library = Larnax can't find its settings folder to keep the library in.
+saves-no-copy = NO COPY
+saves-copy-to-xbox = COPY TO XBOX →
+saves-copy-to-pc = ← COPY TO PC
+saves-delete = DELETE
+saves-add = ADD FROM FOLDER
+saves-refresh = REFRESH [^R]
+saves-help = Click picks a save · Ctrl+click adds · Shift+click picks a run · a game's line picks all its saves
+saves-copy-title = COPY SAVES
+saves-replace-title = REPLACE?
+saves-copy-confirm =
+    { $n ->
+        [one] Copy 1 save to { $target }?
+       *[other] Copy { $n } saves to { $target }?
+    }
+saves-replace = Already there, and will be replaced:
+saves-replace-button = REPLACE
+saves-copy = COPY
+saves-no-copy-warn =
+    { $n ->
+        [one] 1 save is marked NO COPY by its game: the console may refuse it.
+       *[other] { $n } saves are marked NO COPY by their games: the console may refuse them.
+    }
+saves-delete-title = DELETE SAVES
+saves-delete-confirm =
+    { $n ->
+        [one] Delete 1 save from { $place }?
+       *[other] Delete { $n } saves from { $place }?
+    }
+saves-delete-xbox-warn = This deletes them on the Xbox itself. It cannot be undone.
+saves-import-title = ADD SAVES
+saves-import-found =
+    { $n ->
+        [one] Found 1 save in { $path }:
+       *[other] Found { $n } saves in { $path }:
+    }
+saves-import-game-why =
+    { $n ->
+        [one] 1 of them doesn't say which game it belongs to. Type the game's ID (on the Xbox, the folder above the save):
+       *[other] { $n } of them don't say which game they belong to. Type the game's ID (on the Xbox, the folder above the save):
+    }
+saves-import-game = GAME ID
+saves-import-game-hint = 8 hex digits, e.g. 4D530004
+saves-import = ADD
+saves-and-more = …and { $n } more
+saves-queued =
+    { $n ->
+        [one] queued 1 save — see the queue
+       *[other] queued { $n } saves — see the queue
+    }
+saves-deleted = deleted saves: { $n }
+saves-imported = added saves to the library: { $n }
+saves-import-none = no saved games found in { $path }

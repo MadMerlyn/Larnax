@@ -234,3 +234,58 @@ goto-kind-other = INNE
 goto-new = NOWY
 goto-free = { $size } wolne
 goto-why-xbox = przejście do folderu (Ctrl+G) działa w panelu, który pokazuje Xboksa
+
+# saves
+
+key-saves = Zapisy
+saves-title = ZAPISY GIER
+saves-pc = BIBLIOTEKA NA PC
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = szukam zapisów…
+saves-reading = czytam { $done }/{ $total }
+saves-failed = nie udało się odczytać zapisów
+saves-count = gry: { $games } · zapisy: { $saves } · { $size }
+saves-selected = wybrane: { $n }
+saves-no-xbox = Żaden Xbox nie jest otwarty. Pokaż go w panelu, potem naciśnij ODŚWIEŻ.
+saves-none-yet = Na tym Xboksie nie ma jeszcze zapisów gier.
+saves-empty-pc = W bibliotece nie ma jeszcze zapisów. Skopiuj jakieś z Xboksa albo użyj DODAJ Z FOLDERU.
+saves-no-library = Larnax nie może znaleźć swojego folderu ustawień, w którym trzyma bibliotekę.
+saves-no-copy = BEZ KOPII
+saves-copy-to-xbox = KOPIUJ NA XBOX →
+saves-copy-to-pc = ← KOPIUJ NA PC
+saves-delete = USUŃ
+saves-add = DODAJ Z FOLDERU
+saves-refresh = ODŚWIEŻ [^R]
+saves-help = Kliknięcie wybiera · Ctrl+klik dodaje · Shift+klik wybiera zakres · wiersz gry wybiera wszystkie jej zapisy
+saves-copy-title = KOPIOWANIE ZAPISÓW
+saves-replace-title = ZASTĄPIĆ?
+saves-copy-confirm =
+    { $n ->
+        [one] Skopiować { $n } zapis? Cel: { $target }
+        [few] Skopiować { $n } zapisy? Cel: { $target }
+       *[other] Skopiować { $n } zapisów? Cel: { $target }
+    }
+saves-replace = Już tam są i zostaną zastąpione:
+saves-replace-button = ZASTĄP
+saves-copy = KOPIUJ
+saves-no-copy-warn = Zapisy oznaczone przez grę jako BEZ KOPII: { $n }. Konsola może ich nie przyjąć.
+saves-delete-title = USUWANIE ZAPISÓW
+saves-delete-confirm =
+    { $n ->
+        [one] Usunąć { $n } zapis? Miejsce: { $place }
+        [few] Usunąć { $n } zapisy? Miejsce: { $place }
+       *[other] Usunąć { $n } zapisów? Miejsce: { $place }
+    }
+saves-delete-xbox-warn = To usuwa je na samym Xboksie. Tego nie da się cofnąć.
+saves-import-title = DODAWANIE ZAPISÓW
+saves-import-found = Zapisy znalezione w { $path }: { $n }
+saves-import-game-why = Zapisy bez informacji, do jakiej gry należą: { $n }. Wpisz ID gry (na Xboksie to folder nad zapisem):
+saves-import-game = ID GRY
+saves-import-game-hint = 8 cyfr szesnastkowych, np. 4D530004
+saves-import = DODAJ
+saves-and-more = …i jeszcze { $n }
+saves-queued = zapisy dodane do kolejki: { $n } — zobacz kolejkę
+saves-deleted = usunięte zapisy: { $n }
+saves-imported = zapisy dodane do biblioteki: { $n }
+saves-import-none = nie znaleziono zapisów gier w { $path }

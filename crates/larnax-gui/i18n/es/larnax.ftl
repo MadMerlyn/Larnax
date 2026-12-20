@@ -231,3 +231,72 @@ goto-kind-other = OTRAS
 goto-new = NUEVA
 goto-free = { $size } libres
 goto-why-xbox = ir a carpeta (Ctrl+G) es para un panel que muestra una Xbox
+
+# saves
+
+key-saves = Partidas
+saves-title = PARTIDAS GUARDADAS
+saves-pc = BIBLIOTECA DEL PC
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = buscando partidas…
+saves-reading = leyendo { $done }/{ $total }
+saves-failed = no se pudieron leer las partidas
+saves-count = juegos: { $games } · partidas: { $saves } · { $size }
+saves-selected = seleccionadas: { $n }
+saves-no-xbox = No hay ninguna Xbox abierta. Muestra una en un panel y pulsa ACTUALIZAR.
+saves-none-yet = Esta Xbox aún no tiene partidas guardadas.
+saves-empty-pc = La biblioteca aún no tiene partidas. Copia alguna desde la Xbox o usa AÑADIR DE CARPETA.
+saves-no-library = Larnax no encuentra su carpeta de configuración para guardar la biblioteca.
+saves-no-copy = NO COPIAR
+saves-copy-to-xbox = COPIAR A LA XBOX →
+saves-copy-to-pc = ← COPIAR AL PC
+saves-delete = BORRAR
+saves-add = AÑADIR DE CARPETA
+saves-refresh = ACTUALIZAR [^R]
+saves-help = Clic elige · Ctrl+clic añade · Mayús+clic elige un tramo · la línea de un juego elige todas sus partidas
+saves-copy-title = COPIAR PARTIDAS
+saves-replace-title = ¿REEMPLAZAR?
+saves-copy-confirm =
+    { $n ->
+        [one] ¿Copiar 1 partida a { $target }?
+       *[other] ¿Copiar { $n } partidas a { $target }?
+    }
+saves-replace = Ya están ahí y se reemplazarán:
+saves-replace-button = REEMPLAZAR
+saves-copy = COPIAR
+saves-no-copy-warn =
+    { $n ->
+        [one] 1 partida está marcada NO COPIAR por su juego: puede que la consola la rechace.
+       *[other] { $n } partidas están marcadas NO COPIAR por sus juegos: puede que la consola las rechace.
+    }
+saves-delete-title = BORRAR PARTIDAS
+saves-delete-confirm =
+    { $n ->
+        [one] ¿Borrar 1 partida de { $place }?
+       *[other] ¿Borrar { $n } partidas de { $place }?
+    }
+saves-delete-xbox-warn = Se borran en la propia Xbox. No se puede deshacer.
+saves-import-title = AÑADIR PARTIDAS
+saves-import-found =
+    { $n ->
+        [one] 1 partida encontrada en { $path }:
+       *[other] { $n } partidas encontradas en { $path }:
+    }
+saves-import-game-why =
+    { $n ->
+        [one] 1 de ellas no indica a qué juego pertenece. Escribe el ID del juego (en la Xbox, la carpeta encima de la partida):
+       *[other] { $n } de ellas no indican a qué juego pertenecen. Escribe el ID del juego (en la Xbox, la carpeta encima de la partida):
+    }
+saves-import-game = ID DEL JUEGO
+saves-import-game-hint = 8 dígitos hex, p. ej. 4D530004
+saves-import = AÑADIR
+saves-and-more = …y { $n } más
+saves-queued =
+    { $n ->
+        [one] 1 partida en cola — mira la cola
+       *[other] { $n } partidas en cola — mira la cola
+    }
+saves-deleted = partidas borradas: { $n }
+saves-imported = partidas añadidas a la biblioteca: { $n }
+saves-import-none = no se encontraron partidas guardadas en { $path }

@@ -20,12 +20,14 @@ use larnax_core::fatx;
 use larnax_core::ftp::{self, Entry};
 use larnax_core::index::{self as xindex, CrawlEvent, Hit, Index, Stats};
 use larnax_core::lan;
+use larnax_core::saves::{self as core_saves, SaveRef, Title, Udata};
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
 use crate::goto::{Folders, GoAction, GoTo};
 use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, ProgramIcon, Row};
 use crate::rain::{self, Motion, MotionPolicy, Rain};
+use crate::saves::{Confirm, CopyPlan, Saves, SavesAction, Side, Status};
 use crate::search::{self, IndexView, Search, SearchAction};
 use crate::servers;
 use crate::settings::{PaneSettings, Settings};
@@ -99,6 +101,33 @@ enum Msg {
         path: String,
         result: Result<(), String>,
     },
+    // saved games
+    /// A library's read got as far as `done` games of `total`.
+    SavesProgress {
+        side: Side,
+        generation: u64,
+        done: usize,
+        total: usize,
+    },
+    /// A library was read: the Xbox's saves folder (for the Xbox) and the
+    /// games with saves.
+    SavesLoaded {
+        side: Side,
+        generation: u64,
+        result: Result<(Option<Udata>, Vec<Title>), String>,
+    },
+    /// Saves were queued for copying into `to`.
+    SavesQueued {
+        to: Side,
+        result: Result<usize, String>,
+    },
+    /// Saves were deleted from the Xbox.
+    SavesDeleted {
+        n: usize,
+        result: Result<(), String>,
+    },
+    /// Saves found in a folder were added to the library.
+    SavesImported(Result<usize, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -203,6 +232,8 @@ enum Dialog {
     Search(Search),
     /// Go to a game or app folder on an Xbox (Ctrl+G).
     GoTo(GoTo),
+    /// Saved games on an Xbox and on this computer (Ctrl+S).
+    Saves(Saves),
 }
 
 enum ServerAction {
@@ -222,19 +253,21 @@ enum Cmd {
     MkDir,
     Delete,
     Search,
+    Saves,
     Filter,
     Log,
     Setup,
     Quit,
 }
 
-const KEYS: [(&str, Cmd); 10] = [
+const KEYS: [(&str, Cmd); 11] = [
     ("TAB", Cmd::SwitchPane),
     ("F2", Cmd::Rename),
     ("F5", Cmd::Copy),
     ("F7", Cmd::MkDir),
     ("F8", Cmd::Delete),
     ("A-F7", Cmd::Search),
+    ("^S", Cmd::Saves),
     ("^F", Cmd::Filter),
     ("^L", Cmd::Log),
     ("F9", Cmd::Setup),
@@ -251,6 +284,7 @@ impl Cmd {
             Cmd::MkDir => t!("key-mkdir"),
             Cmd::Delete => t!("key-delete"),
             Cmd::Search => t!("key-search"),
+            Cmd::Saves => t!("key-saves"),
             Cmd::Filter => t!("key-filter"),
             Cmd::Log => t!("key-log"),
             Cmd::Setup => t!("key-setup"),
@@ -310,6 +344,10 @@ pub struct App {
     revalidate: [Option<String>; 2],
     /// Game and app folders found on each Xbox, once per run (Ctrl+G).
     folders: HashMap<ServerId, Folders>,
+    /// Saved games' names and pictures already read, for this computer's
+    /// library and each Xbox (Ctrl+S).
+    saves_pc_cache: core_saves::Cache,
+    saves_xbox_cache: HashMap<ServerId, core_saves::Cache>,
 }
 
 impl App {
@@ -471,6 +509,8 @@ impl App {
             crawled_at: f64::NEG_INFINITY,
             revalidate: Default::default(),
             folders: HashMap::new(),
+            saves_pc_cache: core_saves::Cache::default(),
+            saves_xbox_cache: HashMap::new(),
         }
     }
 
@@ -958,6 +998,24 @@ impl App {
                     path,
                     result,
                 } => self.go_made(pane, server, path, result),
+                Msg::SavesProgress {
+                    side,
+                    generation,
+                    done,
+                    total,
+                } => {
+                    if let Some(Dialog::Saves(s)) = &mut self.dialog {
+                        s.progress(side, generation, done, total);
+                    }
+                }
+                Msg::SavesLoaded {
+                    side,
+                    generation,
+                    result,
+                } => self.saves_loaded(side, generation, result),
+                Msg::SavesQueued { to, result } => self.saves_queued(to, result),
+                Msg::SavesDeleted { n, result } => self.saves_deleted(n, result),
+                Msg::SavesImported(result) => self.saves_imported(result),
                 Msg::Scanned(result) => {
                     if let Some(Dialog::Servers {
                         form: Some(form), ..
@@ -1389,6 +1447,10 @@ impl App {
                     }
                 }
             }
+            // So does an open saves library, once the queue is done with it.
+            if matches!(job.state, JobState::Done(_) | JobState::Failed(_)) {
+                self.saves_job_finished(&job.dst);
+            }
         }
         self.jobs.insert(job.id, job);
     }
@@ -1445,6 +1507,7 @@ impl App {
                 let now = self.now();
                 self.open_dialog(Dialog::Search(Search::new(now)));
             }
+            Cmd::Saves => self.open_saves(),
             Cmd::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Cmd::Copy => self.copy(false),
             Cmd::MkDir => {
@@ -1828,6 +1891,9 @@ impl App {
             }
             if i.consume_key(Modifiers::ALT, Key::F7) {
                 cmds.push(Cmd::Search);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::S) {
+                cmds.push(Cmd::Saves);
             }
             if i.consume_key(Modifiers::COMMAND, Key::F) {
                 cmds.push(Cmd::Filter);
@@ -2516,6 +2582,9 @@ impl App {
             Dialog::GoTo(g) => self.remote_name(&Remote::Ftp(g.server.clone())),
             _ => String::new(),
         };
+        let mut saves_action = None;
+        // Esc and clicks outside belong to a confirm dialog over the popup.
+        let saves_confirming = matches!(&dialog, Dialog::Saves(s) if s.confirm.is_some());
         let frame = Frame::NONE
             .fill(theme::p().panel)
             .stroke(Stroke::new(1.0, theme::p().green))
@@ -2526,6 +2595,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Search(_)) {
                     (ctx.content_rect().width() - 120.0).clamp(420.0, 900.0)
+                } else if matches!(dialog, Dialog::Saves(_)) {
+                    (ctx.content_rect().width() - 80.0).max(560.0)
                 } else if matches!(dialog, Dialog::GoTo(_)) {
                     520.0
                 } else {
@@ -2534,6 +2605,9 @@ impl App {
                 match &mut dialog {
                     Dialog::GoTo(g) => {
                         go_action = g.ui(ui, &go_name, go_state.as_ref());
+                    }
+                    Dialog::Saves(s) => {
+                        saves_action = s.ui(ui);
                     }
                     Dialog::Search(s) => {
                         search_action = s.ui(ui, focus, &index_view, now);
@@ -2870,7 +2944,15 @@ impl App {
                     }
                 }
             });
-        if resp.should_close() {
+        if resp.should_close() && !saves_confirming {
+            done = true;
+        }
+        if let Dialog::Saves(s) = &mut dialog
+            && let Some(a) = s.confirm_ui(ctx)
+        {
+            saves_action = Some(a);
+        }
+        if matches!(saves_action, Some(SavesAction::Close)) {
             done = true;
         }
         match search_action {
@@ -2939,6 +3021,9 @@ impl App {
         }
         if !done {
             self.dialog = Some(dialog);
+            if let Some(a) = saves_action {
+                self.saves_action(a);
+            }
         }
     }
 
@@ -2975,7 +3060,11 @@ impl App {
             }
             Dialog::Delete { pane, names } => self.delete(*pane, names),
             Dialog::Overwrite { .. } => self.copy(true),
-            Dialog::Setup | Dialog::Servers { .. } | Dialog::Search(_) | Dialog::GoTo(_) => {}
+            Dialog::Setup
+            | Dialog::Servers { .. }
+            | Dialog::Search(_)
+            | Dialog::GoTo(_)
+            | Dialog::Saves(_) => {}
         }
         true
     }
@@ -3152,6 +3241,408 @@ impl App {
     }
 }
 
+// ------------------------------------------------------------ saved games
+
+impl App {
+    /// The Xbox the saves popup shows: the active pane's, else the other
+    /// pane's, else the first Xbox server that is connected.
+    fn saves_xbox(&self) -> Option<ServerId> {
+        self.pane_xbox_id(self.active)
+            .or_else(|| self.pane_xbox_id(1 - self.active))
+            .or_else(|| {
+                self.servers
+                    .iter()
+                    .filter(|s| s.fatx)
+                    .find(|s| {
+                        let at = Remote::Ftp(s.id.clone());
+                        self.lanes
+                            .iter()
+                            .any(|(l, st)| *l == at && matches!(st, LaneStatus::Online { .. }))
+                    })
+                    .map(|s| s.id.clone())
+            })
+    }
+
+    /// Ctrl+S: the saves popup, reading both libraries.
+    fn open_saves(&mut self) {
+        let xbox = self.saves_xbox().map(|id| {
+            let name = self.remote_name(&Remote::Ftp(id.clone()));
+            (id, name)
+        });
+        let pc_dir = larnax_core::config_dir().map(|d| d.join("saves"));
+        self.open_dialog(Dialog::Saves(Saves::new(pc_dir, xbox)));
+        self.saves_load(Side::Pc);
+        self.saves_load(Side::Xbox);
+    }
+
+    /// Reads a library in the background (what the cache has isn't read
+    /// again).
+    fn saves_load(&mut self, side: Side) {
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        let pc_dir = s.pc_dir.clone();
+        let xbox = s.xbox.clone();
+        let lib = s.lib_mut(side);
+        lib.generation += 1;
+        lib.reload_after_queue = false;
+        let generation = lib.generation;
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let progress = {
+            let tx = tx.clone();
+            let ctx = ctx.clone();
+            move |done: usize, total: usize| {
+                let _ = tx.send(Msg::SavesProgress {
+                    side,
+                    generation,
+                    done,
+                    total,
+                });
+                ctx.request_repaint();
+            }
+        };
+        match side {
+            Side::Pc => {
+                let Some(dir) = pc_dir else {
+                    lib.status = Status::Failed(t!("saves-no-library"));
+                    return;
+                };
+                lib.status = Status::Loading(0, 0);
+                let cache = self.saves_pc_cache.clone();
+                self.rt.spawn(async move {
+                    let result = match tokio::fs::create_dir_all(&dir).await {
+                        Err(e) => Err(format!("{}: {e}", dir.display())),
+                        Ok(()) => {
+                            let mut src = core_saves::LocalSource::new(&dir);
+                            core_saves::load(&mut src, &cache, progress)
+                                .await
+                                .map(|t| (None, t))
+                        }
+                    };
+                    let _ = tx.send(Msg::SavesLoaded {
+                        side,
+                        generation,
+                        result,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+            Side::Xbox => {
+                let Some((id, _)) = xbox else {
+                    lib.status = Status::NoXbox;
+                    return;
+                };
+                lib.status = Status::Loading(0, 0);
+                let cache = self.saves_xbox_cache.entry(id.clone()).or_default().clone();
+                let engine = self.engine.clone();
+                self.rt.spawn(async move {
+                    let at = Remote::Ftp(id);
+                    let result = match core_saves::find_udata(&engine, &at).await {
+                        Err(e) => Err(e),
+                        Ok(u) if !u.exists => Ok((Some(u), Vec::new())),
+                        Ok(u) => {
+                            let mut src =
+                                core_saves::RemoteSource::new(engine.clone(), at, u.path.clone());
+                            core_saves::load(&mut src, &cache, progress)
+                                .await
+                                .map(|t| (Some(u), t))
+                        }
+                    };
+                    let _ = tx.send(Msg::SavesLoaded {
+                        side,
+                        generation,
+                        result,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    fn saves_loaded(
+        &mut self,
+        side: Side,
+        generation: u64,
+        result: Result<(Option<Udata>, Vec<Title>), String>,
+    ) {
+        let error = result.as_ref().err().cloned();
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        if !s.loaded(side, generation, result) {
+            return;
+        }
+        if let Some(e) = error {
+            let src = match side {
+                Side::Pc => "FS",
+                Side::Xbox => "FTP",
+            };
+            self.log(src, format!("reading saved games: {e}"), true);
+            self.glitch();
+        }
+    }
+
+    /// Reads the libraries again from scratch.
+    fn saves_refresh(&mut self) {
+        // An Xbox opened since the popup was takes the empty side.
+        let xbox = self.saves_xbox().map(|id| {
+            let name = self.remote_name(&Remote::Ftp(id.clone()));
+            (id, name)
+        });
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        if s.xbox.is_none() {
+            s.xbox = xbox;
+        }
+        s.forget_pictures();
+        self.saves_pc_cache.clear();
+        if let Some((id, _)) = &s.xbox
+            && let Some(c) = self.saves_xbox_cache.get(id)
+        {
+            c.clear();
+        }
+        self.saves_load(Side::Pc);
+        self.saves_load(Side::Xbox);
+    }
+
+    fn saves_action(&mut self, action: SavesAction) {
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        match action {
+            SavesAction::Close => {}
+            SavesAction::Refresh => self.saves_refresh(),
+            SavesAction::Copy(from) => {
+                if !s.can_copy(from) {
+                    return;
+                }
+                if let Some(plan) = s.plan_copy(from) {
+                    if plan.needs_asking() {
+                        s.confirm = Some(Confirm::Copy(plan));
+                    } else {
+                        self.saves_copy(plan);
+                    }
+                }
+            }
+            SavesAction::Delete(side) => s.confirm = s.plan_delete(side),
+            SavesAction::AddFromFolder => self.saves_pick_folder(),
+            SavesAction::Go(Confirm::Copy(plan)) => self.saves_copy(plan),
+            SavesAction::Go(Confirm::Delete { side, items, .. }) => self.saves_delete(side, items),
+            SavesAction::Go(Confirm::Import { found, game, .. }) => self.saves_import(found, game),
+        }
+    }
+
+    /// Queues a copy: the engine does it like any other.
+    fn saves_copy(&mut self, plan: CopyPlan) {
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        let (Some((id, _)), Some(udata), Some(dir)) = (
+            s.xbox.clone(),
+            s.lib(Side::Xbox).udata.clone(),
+            s.pc_dir.clone(),
+        ) else {
+            return;
+        };
+        s.lib_mut(plan.to.other()).selected.clear();
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let to = plan.to;
+        let items = plan.items;
+        self.rt.spawn(async move {
+            let at = Remote::Ftp(id);
+            let result = match to {
+                Side::Pc => match tokio::fs::create_dir_all(&dir).await {
+                    Err(e) => Err(format!("{}: {e}", dir.display())),
+                    Ok(()) => core_saves::fetch(&engine, &at, &udata, &dir, &items).await,
+                },
+                Side::Xbox => core_saves::send(&engine, &at, &udata, &dir, &items).await,
+            };
+            let _ = tx.send(Msg::SavesQueued { to, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn saves_queued(&mut self, to: Side, result: Result<usize, String>) {
+        match result {
+            Ok(n) => self.log("UI", t!("saves-queued", n = n), false),
+            Err(e) => {
+                let dir = match to {
+                    Side::Pc => "to the PC",
+                    Side::Xbox => "to the Xbox",
+                };
+                self.log("FTP", format!("copying saved games {dir}: {e}"), true);
+                self.glitch();
+            }
+        }
+    }
+
+    /// A queue job finished: if it landed in a library the popup shows,
+    /// that library is read again once nothing more is on its way there.
+    fn saves_job_finished(&mut self, dst: &Loc) {
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        let xbox = s.xbox_target();
+        let side = crate::saves::side_of(
+            dst,
+            s.pc_dir.as_deref(),
+            xbox.as_ref().map(|(at, p)| (at, p.as_str())),
+        );
+        if let Some(side) = side {
+            s.lib_mut(side).reload_after_queue = true;
+        }
+    }
+
+    /// Reads a library again once the queue has finished copying into it.
+    fn saves_tick(&mut self) {
+        let Some(Dialog::Saves(s)) = &self.dialog else {
+            return;
+        };
+        let xbox = s.xbox_target();
+        let xbox = xbox.as_ref().map(|(at, p)| (at, p.as_str()));
+        let mut due = Vec::new();
+        for side in Side::BOTH {
+            let lib = s.lib(side);
+            if !lib.reload_after_queue || matches!(lib.status, Status::Loading(..)) {
+                continue;
+            }
+            let busy = self.jobs.values().any(|j| {
+                !j.state.is_finished()
+                    && !matches!(j.state, JobState::Failed(_))
+                    && crate::saves::side_of(&j.dst, s.pc_dir.as_deref(), xbox) == Some(side)
+            });
+            if !busy {
+                due.push(side);
+            }
+        }
+        for side in due {
+            self.saves_load(side);
+        }
+    }
+
+    fn saves_delete(&mut self, side: Side, items: Vec<SaveRef>) {
+        let Some(Dialog::Saves(s)) = &mut self.dialog else {
+            return;
+        };
+        s.lib_mut(side).selected.clear();
+        match side {
+            Side::Xbox => {
+                let (Some((id, _)), Some(udata)) = (s.xbox.clone(), s.lib(Side::Xbox).udata.clone())
+                else {
+                    return;
+                };
+                let engine = self.engine.clone();
+                let tx = self.tx.clone();
+                let ctx = self.ctx.clone();
+                let n = items.len();
+                self.rt.spawn(async move {
+                    let at = Remote::Ftp(id);
+                    let result = core_saves::delete_on_xbox(&engine, &at, &udata, &items).await;
+                    let _ = tx.send(Msg::SavesDeleted { n, result });
+                    ctx.request_repaint();
+                });
+            }
+            Side::Pc => {
+                let Some(dir) = s.pc_dir.clone() else {
+                    return;
+                };
+                let mut n = 0;
+                for i in &items {
+                    let game = dir.join(&i.title);
+                    let path = game.join(&i.save);
+                    match std::fs::remove_dir_all(&path) {
+                        Ok(()) => n += 1,
+                        Err(e) => self.log("FS", format!("delete {}: {e}", path.display()), true),
+                    }
+                    // A game with no saves left goes too (its name and
+                    // picture are only there for the saves).
+                    let empty = std::fs::read_dir(&game).is_ok_and(|mut r| {
+                        !r.any(|e| e.is_ok_and(|e| e.file_type().is_ok_and(|t| t.is_dir())))
+                    });
+                    if empty {
+                        let _ = std::fs::remove_dir_all(&game);
+                    }
+                }
+                self.log("FS", t!("saves-deleted", n = n), false);
+                self.saves_load(Side::Pc);
+            }
+        }
+    }
+
+    fn saves_deleted(&mut self, n: usize, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.log("FTP", t!("saves-deleted", n = n), false),
+            Err(e) => {
+                self.log("FTP", format!("deleting saved games: {e}"), true);
+                self.glitch();
+            }
+        }
+        self.saves_load(Side::Xbox);
+    }
+
+    /// ADD FROM FOLDER: picks a folder and looks in it for saves.
+    fn saves_pick_folder(&mut self) {
+        let Some(from) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        let found = core_saves::find_saves(&from);
+        if found.is_empty() {
+            self.log(
+                "UI",
+                t!("saves-import-none", path = from.display().to_string()),
+                true,
+            );
+            return;
+        }
+        if let Some(Dialog::Saves(s)) = &mut self.dialog {
+            s.confirm = Some(Confirm::Import {
+                from,
+                found,
+                game: String::new(),
+            });
+        }
+    }
+
+    fn saves_import(&mut self, found: Vec<core_saves::Found>, game: String) {
+        let Some(Dialog::Saves(s)) = &self.dialog else {
+            return;
+        };
+        let Some(dir) = s.pc_dir.clone() else {
+            return;
+        };
+        let game = game.trim().to_uppercase();
+        let items: Vec<(core_saves::Found, Option<String>)> = found
+            .into_iter()
+            .map(|f| {
+                let chosen = f.title.is_none().then(|| game.clone());
+                (f, chosen)
+            })
+            .collect();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let result = core_saves::import(&dir, &items);
+            let _ = tx.send(Msg::SavesImported(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn saves_imported(&mut self, result: Result<usize, String>) {
+        match result {
+            Ok(n) => self.log("FS", t!("saves-imported", n = n), false),
+            Err(e) => {
+                self.log("FS", format!("adding saved games: {e}"), true);
+                self.glitch();
+            }
+        }
+        self.saves_load(Side::Pc);
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -3188,6 +3679,7 @@ impl eframe::App for App {
         self.keys();
         let frame_now = ctx.input(|i| i.time);
         self.run_search(frame_now);
+        self.saves_tick();
         let motion = self.motion();
         let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
 

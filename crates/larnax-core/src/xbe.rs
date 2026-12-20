@@ -193,14 +193,46 @@ enum Pixels {
         swizzled: bool,
         alpha: bool,
     },
+    /// 16 bits a pixel.
+    Rgb16 {
+        kind: Kind16,
+        swizzled: bool,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind16 {
+    Argb1555,
+    Xrgb1555,
+    Argb4444,
+    Rgb565,
 }
 
 fn decode_xpr(data: &[u8]) -> Option<Icon> {
-    let header_size = u32_at(data, 8)? as usize;
+    // The pixels start after the header, at the texture's own offset
+    // into the data that follows it (usually 0).
+    let header_size = (u32_at(data, 8)? as usize).checked_add(u32_at(data, 12 + 4)? as usize)?;
     // The texture header follows the 12-byte XPR header: Common, Data,
     // Lock, Format, Size.
     let format = u32_at(data, 12 + 12)?;
-    let pixels = match (format >> 8) & 0xFF {
+    let code = (format >> 8) & 0xFF;
+    let pixels = match code {
+        0x02 | 0x10 => Pixels::Rgb16 {
+            kind: Kind16::Argb1555,
+            swizzled: code == 0x02,
+        },
+        0x03 | 0x1C => Pixels::Rgb16 {
+            kind: Kind16::Xrgb1555,
+            swizzled: code == 0x03,
+        },
+        0x04 | 0x1D => Pixels::Rgb16 {
+            kind: Kind16::Argb4444,
+            swizzled: code == 0x04,
+        },
+        0x05 | 0x11 => Pixels::Rgb16 {
+            kind: Kind16::Rgb565,
+            swizzled: code == 0x05,
+        },
         0x06 => Pixels::Argb {
             swizzled: true,
             alpha: true,
@@ -222,9 +254,17 @@ fn decode_xpr(data: &[u8]) -> Option<Icon> {
         0x0F => Pixels::Dxt5,
         _ => return None,
     };
+    let linear = matches!(code, 0x10 | 0x11 | 0x12 | 0x1C | 0x1D | 0x1E);
+    if linear {
+        // A linear texture's size and row length are in the Size word.
+        let size = u32_at(data, 12 + 16)? as usize;
+        let (w, h) = ((size & 0xFFF) + 1, ((size >> 12) & 0xFFF) + 1);
+        let pitch = ((size >> 24) + 1) * 64;
+        return decode_pixels(data.get(header_size..)?, w, h, pitch, pixels);
+    }
     let width = 1usize << ((format >> 20) & 0xF);
     let height = 1usize << ((format >> 24) & 0xF);
-    decode_pixels(data.get(header_size..)?, width, height, pixels)
+    decode_pixels(data.get(header_size..)?, width, height, 0, pixels)
 }
 
 fn decode_dds(data: &[u8]) -> Option<Icon> {
@@ -236,25 +276,87 @@ fn decode_dds(data: &[u8]) -> Option<Icon> {
         b"DXT4" | b"DXT5" => Pixels::Dxt5,
         _ => return None,
     };
-    decode_pixels(data.get(128..)?, width, height, pixels)
+    decode_pixels(data.get(128..)?, width, height, 0, pixels)
 }
 
-fn decode_pixels(src: &[u8], width: usize, height: usize, pixels: Pixels) -> Option<Icon> {
+/// `pitch` is the bytes from one row to the next of a linear texture (0:
+/// no gaps between rows).
+fn decode_pixels(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    pitch: usize,
+    pixels: Pixels,
+) -> Option<Icon> {
     if !(4..=512).contains(&width) || !(4..=512).contains(&height) {
         return None;
     }
     let mut rgba = vec![0u8; width * height * 4];
     match pixels {
-        Pixels::Argb { swizzled, alpha } => {
-            src.get(..width * height * 4)?;
+        Pixels::Rgb16 { kind, swizzled } => {
+            let row = if pitch == 0 { width * 2 } else { pitch };
+            if row < width * 2 {
+                return None;
+            }
+            src.get(..if swizzled {
+                width * height * 2
+            } else {
+                row * (height - 1) + width * 2
+            })?;
             let (mx, my) = swizzle_masks(width, height);
             for y in 0..height {
                 for x in 0..width {
                     let at = if swizzled {
-                        deposit(x, mx) | deposit(y, my)
+                        (deposit(x, mx) | deposit(y, my)) * 2
                     } else {
-                        y * width + x
-                    } * 4;
+                        y * row + x * 2
+                    };
+                    let v = u16::from_le_bytes([src[at], src[at + 1]]);
+                    let five = |n: u16| ((n << 3) | (n >> 2)) as u8;
+                    let px = match kind {
+                        Kind16::Rgb565 => {
+                            let [r, g, b] = rgb565(v);
+                            [r, g, b, 255]
+                        }
+                        Kind16::Argb1555 | Kind16::Xrgb1555 => [
+                            five((v >> 10) & 31),
+                            five((v >> 5) & 31),
+                            five(v & 31),
+                            if kind == Kind16::Argb1555 && v & 0x8000 == 0 {
+                                0
+                            } else {
+                                255
+                            },
+                        ],
+                        Kind16::Argb4444 => [
+                            ((v >> 8) & 15) as u8 * 17,
+                            ((v >> 4) & 15) as u8 * 17,
+                            (v & 15) as u8 * 17,
+                            (v >> 12) as u8 * 17,
+                        ],
+                    };
+                    rgba[(y * width + x) * 4..][..4].copy_from_slice(&px);
+                }
+            }
+        }
+        Pixels::Argb { swizzled, alpha } => {
+            let row = if pitch == 0 { width * 4 } else { pitch };
+            if row < width * 4 {
+                return None;
+            }
+            src.get(..if swizzled {
+                width * height * 4
+            } else {
+                row * (height - 1) + width * 4
+            })?;
+            let (mx, my) = swizzle_masks(width, height);
+            for y in 0..height {
+                for x in 0..width {
+                    let at = if swizzled {
+                        (deposit(x, mx) | deposit(y, my)) * 4
+                    } else {
+                        y * row + x * 4
+                    };
                     let [b, g, r, a] = [src[at], src[at + 1], src[at + 2], src[at + 3]];
                     let out = (y * width + x) * 4;
                     rgba[out..out + 4].copy_from_slice(&[r, g, b, if alpha { a } else { 255 }]);
@@ -583,6 +685,48 @@ mod tests {
         let icon = decode_image(&sample_xpr(64, 32, [1, 2, 3], true)).unwrap();
         assert_eq!((icon.width, icon.height), (64, 32));
         assert!(icon.rgba.chunks(4).all(|p| p == [1, 2, 3, 255]));
+    }
+
+    /// An XPR0 file with the given texture header words and pixels.
+    fn xpr(format: u32, size: u32, pixels: &[u8]) -> Vec<u8> {
+        let mut d = b"XPR0".to_vec();
+        d.extend_from_slice(&(0x800 + pixels.len() as u32).to_le_bytes());
+        d.extend_from_slice(&0x800u32.to_le_bytes());
+        d.extend_from_slice(&[0; 8]); // Common, Data
+        d.extend_from_slice(&[0; 4]); // Lock
+        d.extend_from_slice(&format.to_le_bytes());
+        d.extend_from_slice(&size.to_le_bytes());
+        d.resize(0x800, 0);
+        d.extend_from_slice(pixels);
+        d
+    }
+
+    #[test]
+    fn decodes_16_bit_pictures() {
+        // Swizzled 565 (0x05), 4×4, all pure red.
+        let red565 = 0xF800u16.to_le_bytes().repeat(16);
+        let swz = xpr(0x05 << 8 | 2 << 20 | 2 << 24, 0, &red565);
+        let icon = decode_image(&swz).unwrap();
+        assert_eq!((icon.width, icon.height), (4, 4));
+        assert!(icon.rgba.chunks(4).all(|p| p == [255, 0, 0, 255]));
+        // Linear 1555 (0x10), 8×4 in rows of 64 bytes (pitch code 0):
+        // the left pixel opaque green, the rest transparent.
+        let mut rows = vec![0u8; 64 * 4];
+        for y in 0..4 {
+            rows[y * 64..y * 64 + 2].copy_from_slice(&0x83E0u16.to_le_bytes());
+        }
+        let lin = xpr(0x10 << 8, 7 | 3 << 12, &rows);
+        let icon = decode_image(&lin).unwrap();
+        assert_eq!((icon.width, icon.height), (8, 4));
+        assert_eq!(&icon.rgba[..4], &[0, 255, 0, 255]);
+        assert_eq!(icon.rgba[7], 0);
+        // 4444 (0x04, swizzled): half-transparent white.
+        let argb4 = 0x8FFFu16.to_le_bytes().repeat(16);
+        let icon = decode_image(&xpr(0x04 << 8 | 2 << 20 | 2 << 24, 0, &argb4)).unwrap();
+        assert_eq!(&icon.rgba[..4], &[255, 255, 255, 136]);
+        // Rows shorter than the picture are refused, as is cut-off data.
+        assert!(decode_image(&xpr(0x11 << 8, 39 | 3 << 12, &rows)).is_none());
+        assert!(decode_image(&xpr(0x05 << 8 | 2 << 20 | 2 << 24, 0, &red565[..20])).is_none());
     }
 
     #[test]

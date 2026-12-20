@@ -86,6 +86,23 @@ This is the part least tested so far, so please be thorough. Back up anything im
 - [ ] A disc image that is cut short, or isn't an Xbox image, is not sent as a folder (the second is sent as the plain file, or refused if over 4 GB); say what you saw.
 - [ ] The same image copied to a non-Xbox FTP server goes as the .iso file itself.
 
+## Saved games
+
+Larnax keeps a library of saves on your PC (in its settings folder, under `saves`). You need an Xbox with a few saved games on its E drive; back up anything you care about first.
+
+- [ ] With the Xbox open in a pane, Ctrl+S (or SAVES in the key bar) opens SAVED GAMES: PC LIBRARY on the left, the Xbox on the right. The Xbox side shows READING n/N while it reads, then the games that have saves. Note how long it took and how many games there were.
+- [ ] Each game shows its picture and name, and its saves under it with their own picture (or the game's), name, size and date. Say if a picture looks wrong (garbled, wrong colours) or a name is missing, and which game it was. Saves without a picture show an empty box.
+- [ ] With no Xbox open in either pane, the Xbox side says so plainly; open one, press REFRESH, and it fills in. An Xbox with no saves at all (a fresh E drive) says there are none yet.
+- [ ] Click picks a save, Ctrl+click adds, Shift+click picks a run, and clicking a game's line picks all its saves. The tick boxes show what is picked.
+- [ ] ← COPY TO PC queues the picked Xbox saves; the log says "queued N saves — see the queue", and once the queue has finished them the PC side shows them (with the games' names and pictures) without pressing REFRESH.
+- [ ] COPY TO XBOX → sends saves from the PC library back; the Xbox side updates once the queue is done, and the game sees the save on the Xbox (load it, or look in the dashboard's memory screen).
+- [ ] Copying a save the other side already has asks REPLACE? and names it; CANCEL leaves both sides alone.
+- [ ] Copying a save marked NO COPY shows an amber warning that the console may refuse it. Note whether the Xbox (or the game) accepted it afterwards.
+- [ ] DELETE on the PC side asks first, then removes the saves from the library.
+- [ ] DELETE on the Xbox side asks in amber and says it cannot be undone; after DELETE the saves are gone from the Xbox (check in the dashboard).
+- [ ] ADD FROM FOLDER: pick a folder holding saves (a copied UDATA folder, a game's folder, or a single save folder). The dialog lists what it found; saves whose game isn't known ask for the game's ID (8 hex digits) before ADD. After ADD they appear in the PC library.
+- [ ] REFRESH (or Ctrl+R) reads both sides again from scratch.
+
 ## Checksums
 
 On by default: Setup (F9) → Checksums. Many Xbins folders have no checksum files; any folder with an .sfv, .md5 or .sha file will do.

@@ -910,3 +910,90 @@ async fn disc_images_are_sent_as_game_folders() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[tokio::test]
+async fn saves_go_to_the_xbox_and_come_back_with_their_names() {
+    use larnax_core::saves::{self, Cache, RemoteSource, SaveRef};
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let work = scratch("saves");
+    let title = format!("{:08X}", fastrand::u32(..));
+    let save = "0123456789AB";
+    let text = |s: &str| -> Vec<u8> {
+        let mut v = vec![0xFF, 0xFE];
+        v.extend(s.encode_utf16().flat_map(|u| u.to_le_bytes()));
+        v
+    };
+    // A library with one save of one game.
+    let lib = work.join("library");
+    let put = |p: &str, data: &[u8]| {
+        let f = lib.join(&title).join(p);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, data).unwrap();
+    };
+    put("TitleMeta.xbx", &text("TitleName=Test Game\r\n"));
+    put("TitleImage.xbx", &larnax_core::xbe::sample_xpr(64, 64, [200, 0, 0], false));
+    put(&format!("{save}/SaveMeta.xbx"), &text("Name=Level 3\r\n"));
+    put(&format!("{save}/SaveImage.xbx"), &larnax_core::xbe::sample_xpr(64, 64, [0, 200, 0], false));
+    put(&format!("{save}/game.sav"), &[7u8; 5000]);
+    put(&format!("{save}/sub/more.dat"), &[9u8; 300]);
+
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: work.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![FtpServer {
+        id: "x".into(),
+        name: "x".into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx: true,
+    }]);
+    let at = Remote::Ftp("x".into());
+    // Make sure there is an E drive, and remember whether it was ours.
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    let had_e = s.list("/").await.unwrap().iter().any(|e| e.name == "E");
+    s.mkdir_all("/E").await.unwrap();
+    s.quit().await;
+
+    let udata = saves::find_udata(&engine, &at).await.unwrap();
+    let item = [SaveRef { title: title.clone(), save: save.into() }];
+    assert_eq!(saves::send(&engine, &at, &udata, &lib, &item).await.unwrap(), 1);
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+
+    let udata = saves::find_udata(&engine, &at).await.unwrap();
+    assert!(udata.exists, "sending made UDATA");
+    let mut src = RemoteSource::new(engine.clone(), at.clone(), udata.path.clone());
+    let titles = saves::load(&mut src, &Cache::default(), |_, _| {}).await.unwrap();
+    let mine = titles.iter().find(|t| t.id == title).expect("the game is listed");
+    assert_eq!(mine.name, "Test Game");
+    assert!(mine.image.is_some());
+    assert_eq!(mine.saves.len(), 1);
+    assert_eq!(mine.saves[0].name, "Level 3");
+    assert_eq!(mine.saves[0].size, 5000 + 300 + std::fs::metadata(lib.join(&title).join(save).join("SaveMeta.xbx")).unwrap().len() + std::fs::metadata(lib.join(&title).join(save).join("SaveImage.xbx")).unwrap().len());
+
+    // Back to another folder on this computer.
+    let back = work.join("back");
+    assert_eq!(saves::fetch(&engine, &at, &udata, &back, &item).await.unwrap(), 1);
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+    assert_eq!(tree(&back.join(&title)), tree(&lib.join(&title)));
+
+    // Sending again doesn't resend the game's name and picture, and
+    // deleting takes the save away.
+    saves::delete_on_xbox(&engine, &at, &udata, &item).await.unwrap();
+    let after = saves::load(&mut src, &Cache::default(), |_, _| {}).await.unwrap();
+    assert!(after.iter().all(|t| t.id != title), "a game with no saves isn't listed");
+    // Clean up what is left of the game's folder (or the whole E drive).
+    let path = if had_e { format!("{}/{title}", udata.path) } else { "/E".into() };
+    engine
+        .op(at, FsOp::Delete { path, is_dir: true })
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}

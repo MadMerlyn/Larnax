@@ -31,6 +31,7 @@ lists what to try and how to report problems.
 - Checks downloads against .sfv, .md5 and .sha files
 - Sends a game disc image (.iso, .xiso) to an Xbox as its game folder, straight from the image, without unpacking it first
 - Searches Xbins instantly (Alt+F7) from an index built in the background while the connection is idle, and shows what's new
+- A saved-games manager (Ctrl+S): an Xbox's saves and a library of copies on your PC side by side, with each game's name and picture, copied either way through the queue
 - A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
@@ -118,6 +119,7 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Alt+F7 | Search Xbins (Enter goes to the result, F5 copies it to the other pane) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
 | Ctrl+G | Go to a game or app folder on an Xbox, with each drive's free space (NEW folders are made when opened) |
+| Ctrl+S | Saved games: the Xbox's saves and your PC library side by side; copy either way, delete, or add saves from a folder (Ctrl+R reads both again) |
 | F9 | Setup (theme, motion, sound, archives, Xbins index) |
 | F10 | Quit |
 

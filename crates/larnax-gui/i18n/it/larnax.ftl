@@ -231,3 +231,72 @@ goto-kind-other = ALTRE
 goto-new = NUOVA
 goto-free = { $size } liberi
 goto-why-xbox = vai alla cartella (Ctrl+G) è per un pannello che mostra una Xbox
+
+# saves
+
+key-saves = Salvataggi
+saves-title = SALVATAGGI
+saves-pc = LIBRERIA PC
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = cerco i salvataggi…
+saves-reading = lettura { $done }/{ $total }
+saves-failed = impossibile leggere i salvataggi
+saves-count = giochi: { $games } · salvataggi: { $saves } · { $size }
+saves-selected = selezionati: { $n }
+saves-no-xbox = Nessuna Xbox aperta. Mostrane una in un pannello, poi premi AGGIORNA.
+saves-none-yet = Ancora nessun salvataggio su questa Xbox.
+saves-empty-pc = Ancora nessun salvataggio nella libreria. Copiane qualcuno dalla Xbox, o usa AGGIUNGI DA CARTELLA.
+saves-no-library = Larnax non trova la sua cartella delle impostazioni in cui tenere la libreria.
+saves-no-copy = NON COPIABILE
+saves-copy-to-xbox = COPIA SU XBOX →
+saves-copy-to-pc = ← COPIA SU PC
+saves-delete = ELIMINA
+saves-add = AGGIUNGI DA CARTELLA
+saves-refresh = AGGIORNA [^R]
+saves-help = Clic sceglie · Ctrl+clic aggiunge · Maiusc+clic sceglie un intervallo · la riga di un gioco sceglie tutti i suoi salvataggi
+saves-copy-title = COPIA SALVATAGGI
+saves-replace-title = SOSTITUIRE?
+saves-copy-confirm =
+    { $n ->
+        [one] Copiare { $n } salvataggio su { $target }?
+       *[other] Copiare { $n } salvataggi su { $target }?
+    }
+saves-replace = Già presenti, verranno sostituiti:
+saves-replace-button = SOSTITUISCI
+saves-copy = COPIA
+saves-no-copy-warn =
+    { $n ->
+        [one] { $n } salvataggio è segnato NON COPIABILE dal suo gioco: la console potrebbe rifiutarlo.
+       *[other] { $n } salvataggi sono segnati NON COPIABILE dai loro giochi: la console potrebbe rifiutarli.
+    }
+saves-delete-title = ELIMINA SALVATAGGI
+saves-delete-confirm =
+    { $n ->
+        [one] Eliminare { $n } salvataggio da { $place }?
+       *[other] Eliminare { $n } salvataggi da { $place }?
+    }
+saves-delete-xbox-warn = Vengono eliminati sulla Xbox stessa. Non si può annullare.
+saves-import-title = AGGIUNGI SALVATAGGI
+saves-import-found =
+    { $n ->
+        [one] Trovato { $n } salvataggio in { $path }:
+       *[other] Trovati { $n } salvataggi in { $path }:
+    }
+saves-import-game-why =
+    { $n ->
+        [one] { $n } non dice a quale gioco appartiene. Scrivi l'ID del gioco (sulla Xbox, la cartella sopra il salvataggio):
+       *[other] { $n } non dicono a quale gioco appartengono. Scrivi l'ID del gioco (sulla Xbox, la cartella sopra il salvataggio):
+    }
+saves-import-game = ID GIOCO
+saves-import-game-hint = 8 cifre esadecimali, es. 4D530004
+saves-import = AGGIUNGI
+saves-and-more = …e altri { $n }
+saves-queued =
+    { $n ->
+        [one] { $n } salvataggio in coda — vedi la coda
+       *[other] { $n } salvataggi in coda — vedi la coda
+    }
+saves-deleted = salvataggi eliminati: { $n }
+saves-imported = salvataggi aggiunti alla libreria: { $n }
+saves-import-none = nessun salvataggio trovato in { $path }

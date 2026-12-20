@@ -11,6 +11,7 @@ mod app;
 mod goto;
 mod pane;
 mod rain;
+mod saves;
 mod search;
 mod servers;
 mod settings;

@@ -223,3 +223,60 @@ goto-kind-other = ANDERE
 goto-new = NEU
 goto-free = { $size } frei
 goto-why-xbox = Gehe zu Ordner (Strg+G) gibt es nur in einem Bereich, der eine Xbox zeigt
+
+# saves
+
+key-saves = Spielstände
+saves-title = SPIELSTÄNDE
+saves-pc = PC-BIBLIOTHEK
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = suche Spielstände…
+saves-reading = lese { $done }/{ $total }
+saves-failed = Spielstände nicht lesbar
+saves-count = Spiele: { $games } · Spielstände: { $saves } · { $size }
+saves-selected = { $n } ausgewählt
+saves-no-xbox = Keine Xbox geöffnet. Eine in einem Bereich zeigen, dann AKTUALISIEREN drücken.
+saves-none-yet = Noch keine Spielstände auf dieser Xbox.
+saves-empty-pc = Noch keine Spielstände in der Bibliothek. Welche von der Xbox kopieren oder AUS ORDNER HINZUFÜGEN nutzen.
+saves-no-library = Larnax findet seinen Einstellungsordner nicht, in dem die Bibliothek liegt.
+saves-no-copy = KEINE KOPIE
+saves-copy-to-xbox = AUF XBOX KOPIEREN →
+saves-copy-to-pc = ← AUF PC KOPIEREN
+saves-delete = LÖSCHEN
+saves-add = AUS ORDNER HINZUFÜGEN
+saves-refresh = AKTUALISIEREN [^R]
+saves-help = Klick wählt · Strg+Klick fügt hinzu · Umschalt+Klick wählt einen Bereich · die Zeile eines Spiels wählt alle seine Spielstände
+saves-copy-title = SPIELSTÄNDE KOPIEREN
+saves-replace-title = ERSETZEN?
+saves-copy-confirm =
+    { $n ->
+        [one] 1 Spielstand nach { $target } kopieren?
+       *[other] { $n } Spielstände nach { $target } kopieren?
+    }
+saves-replace = Schon vorhanden, wird ersetzt:
+saves-replace-button = ERSETZEN
+saves-copy = KOPIEREN
+saves-no-copy-warn = Vom Spiel als KEINE KOPIE markiert: { $n }. Die Konsole lehnt sie womöglich ab.
+saves-delete-title = SPIELSTÄNDE LÖSCHEN
+saves-delete-confirm =
+    { $n ->
+        [one] 1 Spielstand von { $place } löschen?
+       *[other] { $n } Spielstände von { $place } löschen?
+    }
+saves-delete-xbox-warn = Das löscht sie auf der Xbox selbst. Es lässt sich nicht rückgängig machen.
+saves-import-title = SPIELSTÄNDE HINZUFÜGEN
+saves-import-found = Spielstände in { $path } gefunden: { $n }
+saves-import-game-why = Ohne Angabe des Spiels: { $n }. Die ID des Spiels eingeben (auf der Xbox der Ordner über dem Spielstand):
+saves-import-game = SPIEL-ID
+saves-import-game-hint = 8 Hex-Ziffern, z. B. 4D530004
+saves-import = HINZUFÜGEN
+saves-and-more = …und { $n } weitere
+saves-queued =
+    { $n ->
+        [one] 1 Spielstand eingereiht – siehe Warteschlange
+       *[other] { $n } Spielstände eingereiht – siehe Warteschlange
+    }
+saves-deleted = Spielstände gelöscht: { $n }
+saves-imported = Spielstände zur Bibliothek hinzugefügt: { $n }
+saves-import-none = keine Spielstände in { $path } gefunden

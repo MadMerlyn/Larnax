@@ -231,3 +231,72 @@ goto-kind-other = AUTRES
 goto-new = NOUVEAU
 goto-free = { $size } libres
 goto-why-xbox = aller au dossier (Ctrl+G) sert pour un panneau qui affiche une Xbox
+
+# saves
+
+key-saves = Sauvegardes
+saves-title = SAUVEGARDES
+saves-pc = BIBLIOTHÈQUE PC
+saves-xbox = XBOX · { $name }
+saves-xbox-none = XBOX
+saves-finding = recherche des sauvegardes…
+saves-reading = lecture { $done }/{ $total }
+saves-failed = impossible de lire les sauvegardes
+saves-count = jeux : { $games } · sauvegardes : { $saves } · { $size }
+saves-selected = sélectionnées : { $n }
+saves-no-xbox = Aucune Xbox ouverte. Affichez-en une dans un volet, puis appuyez sur ACTUALISER.
+saves-none-yet = Pas encore de sauvegardes sur cette Xbox.
+saves-empty-pc = Pas encore de sauvegardes dans la bibliothèque. Copiez-en depuis la Xbox, ou utilisez AJOUTER UN DOSSIER.
+saves-no-library = Larnax ne trouve pas son dossier de réglages pour y ranger la bibliothèque.
+saves-no-copy = NON COPIABLE
+saves-copy-to-xbox = COPIER VERS XBOX →
+saves-copy-to-pc = ← COPIER VERS PC
+saves-delete = SUPPRIMER
+saves-add = AJOUTER UN DOSSIER
+saves-refresh = ACTUALISER [^R]
+saves-help = Clic choisit · Ctrl+clic ajoute · Maj+clic choisit une plage · la ligne d'un jeu choisit toutes ses sauvegardes
+saves-copy-title = COPIER DES SAUVEGARDES
+saves-replace-title = REMPLACER ?
+saves-copy-confirm =
+    { $n ->
+        [one] Copier { $n } sauvegarde vers { $target } ?
+       *[other] Copier { $n } sauvegardes vers { $target } ?
+    }
+saves-replace = Déjà présentes, elles seront remplacées :
+saves-replace-button = REMPLACER
+saves-copy = COPIER
+saves-no-copy-warn =
+    { $n ->
+        [one] { $n } sauvegarde est marquée NON COPIABLE par son jeu : la console peut la refuser.
+       *[other] { $n } sauvegardes sont marquées NON COPIABLE par leur jeu : la console peut les refuser.
+    }
+saves-delete-title = SUPPRIMER DES SAUVEGARDES
+saves-delete-confirm =
+    { $n ->
+        [one] Supprimer { $n } sauvegarde de { $place } ?
+       *[other] Supprimer { $n } sauvegardes de { $place } ?
+    }
+saves-delete-xbox-warn = Elles sont supprimées sur la Xbox elle-même. C'est irréversible.
+saves-import-title = AJOUTER DES SAUVEGARDES
+saves-import-found =
+    { $n ->
+        [one] { $n } sauvegarde trouvée dans { $path } :
+       *[other] { $n } sauvegardes trouvées dans { $path } :
+    }
+saves-import-game-why =
+    { $n ->
+        [one] { $n } d'entre elles ne dit pas à quel jeu elle appartient. Tapez l'ID du jeu (sur la Xbox, le dossier au-dessus de la sauvegarde) :
+       *[other] { $n } d'entre elles ne disent pas à quel jeu elles appartiennent. Tapez l'ID du jeu (sur la Xbox, le dossier au-dessus de la sauvegarde) :
+    }
+saves-import-game = ID DU JEU
+saves-import-game-hint = 8 chiffres hexa, p. ex. 4D530004
+saves-import = AJOUTER
+saves-and-more = …et { $n } de plus
+saves-queued =
+    { $n ->
+        [one] { $n } sauvegarde en file — voir la file
+       *[other] { $n } sauvegardes en file — voir la file
+    }
+saves-deleted = sauvegardes supprimées : { $n }
+saves-imported = sauvegardes ajoutées à la bibliothèque : { $n }
+saves-import-none = aucune sauvegarde trouvée dans { $path }
