@@ -549,6 +549,7 @@ impl App {
         match loc {
             Loc::Local(p) => p.display().to_string(),
             Loc::Remote(at, path) => format!("{}:{path}", self.remote_name(at)),
+            Loc::Image(p, inner) => format!("{}!/{inner}", p.display()),
         }
     }
 
@@ -1404,6 +1405,7 @@ impl App {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
             Loc::Remote(at, p) => format!("{}:{}", self.remote_name(at), pane::remote_parent(p).0),
+            Loc::Image(p, _) => p.display().to_string(),
         };
         let slash = if job.is_dir { "/" } else { "" };
         format!("{}{slash}  {from} → {to}", job.src.name())
@@ -1422,6 +1424,7 @@ impl App {
                 p.endpoint.remote().as_ref() == Some(at)
                     && pane::remote_parent(path).0 == p.remote_path()
             }
+            Loc::Image(..) => false,
         }
     }
 
@@ -1564,6 +1567,7 @@ impl App {
             let item = match &from {
                 Loc::Local(dir) => Loc::Local(dir.join(&r.name)),
                 Loc::Remote(at, path) => Loc::Remote(at.clone(), ftp::join(path, &r.name)),
+                Loc::Image(..) => from.join(&r.name),
             };
             self.engine.enqueue(item, r.is_dir, r.size, to.clone());
         }

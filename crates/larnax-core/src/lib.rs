@@ -11,6 +11,7 @@ pub mod index;
 pub mod irc;
 pub mod lan;
 pub mod xbe;
+pub mod xiso;
 
 use std::path::PathBuf;
 

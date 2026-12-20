@@ -582,6 +582,7 @@ fn job_path(job: &Job) -> String {
     match &job.src {
         Loc::Remote(_, p) => p.clone(),
         Loc::Local(p) => p.display().to_string(),
+        Loc::Image(p, inner) => format!("{}!/{inner}", p.display()),
     }
 }
 

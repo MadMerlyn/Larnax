@@ -60,6 +60,9 @@ pub enum Remote {
 pub enum Loc {
     Local(PathBuf),
     Remote(Remote, String),
+    /// A file or folder inside an Xbox disc image (`""` is the whole
+    /// image), read straight from it: see [`crate::xiso`].
+    Image(PathBuf, String),
 }
 
 impl Loc {
@@ -76,6 +79,8 @@ impl Loc {
                 .next()
                 .unwrap_or_default()
                 .to_string(),
+            Loc::Image(image, inner) if inner.is_empty() => crate::xiso::folder_name(image),
+            Loc::Image(_, inner) => inner.rsplit('/').next().unwrap_or_default().to_string(),
         }
     }
 
@@ -84,12 +89,20 @@ impl Loc {
         match self {
             Loc::Local(p) => Loc::Local(p.join(safe_local_name(name))),
             Loc::Remote(r, p) => Loc::Remote(r.clone(), ftp::join(p, name)),
+            Loc::Image(image, inner) => Loc::Image(
+                image.clone(),
+                if inner.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{inner}/{name}")
+                },
+            ),
         }
     }
 
     pub fn remote(&self) -> Option<&Remote> {
         match self {
-            Loc::Local(_) => None,
+            Loc::Local(_) | Loc::Image(..) => None,
             Loc::Remote(r, _) => Some(r),
         }
     }
@@ -521,12 +534,16 @@ enum Step {
         at: Remote,
         local: PathBuf,
         remote: String,
+        /// Only this part of `local` (start, length): a file in a disc image.
+        range: Option<(u64, u64)>,
     },
     ExpandRemote {
         at: Remote,
         path: String,
     },
     ExpandLocal(PathBuf),
+    /// A folder inside a disc image: the image and the folder's path.
+    ExpandImage(PathBuf, String),
     Mkdir {
         at: Remote,
         path: String,
@@ -546,6 +563,7 @@ impl Step {
             | Step::ExpandRemote { at, .. }
             | Step::Mkdir { at, .. } => Some(at),
             Step::ExpandLocal(_)
+            | Step::ExpandImage(..)
             | Step::Verify(_)
             | Step::Extract(_)
             | Step::Finish
@@ -700,6 +718,24 @@ impl Scheduler {
         }
     }
 
+    /// A disc image sent to an Xbox drive goes in as the game folder inside
+    /// it: the console can't use the image itself. Anything else is as given.
+    fn as_game_folder(&self, src: Loc, is_dir: bool, size: u64, dst_dir: &Loc) -> (Loc, bool, u64) {
+        if let (Loc::Local(path), Loc::Remote(to, _)) = (&src, dst_dir)
+            && !is_dir
+            && self.is_fatx(to)
+            && crate::xiso::is_image_name(&src.name())
+            // Another system's image is sent as the file it is; a damaged
+            // Xbox one fails with the reason.
+            && let image = crate::xiso::cached(path)
+            && image.as_ref().err().is_none_or(|e| e != crate::xiso::NOT_XBOX)
+        {
+            let size = image.map_or(0, |i| i.size_of(""));
+            return (Loc::Image(path.clone(), String::new()), true, size);
+        }
+        (src, is_dir, size)
+    }
+
     /// Each server-to-server job stages in a folder of its own.
     fn staging_job_dir(&self, job: &Job) -> PathBuf {
         self.staging_dir.join(job.id.to_string())
@@ -738,6 +774,7 @@ impl Scheduler {
                         path: path.clone(),
                     },
                     Loc::Local(p) => Step::ExpandLocal(p.clone()),
+                    Loc::Image(image, inner) => Step::ExpandImage(image.clone(), inner.clone()),
                 };
             }
             return match &job.dst {
@@ -745,7 +782,7 @@ impl Scheduler {
                     at: at.clone(),
                     path: path.clone(),
                 },
-                Loc::Local(_) => Step::Impossible("folder already copied".into()),
+                Loc::Local(_) | Loc::Image(..) => Step::Impossible("folder already copied".into()),
             };
         }
         // A file of 4 GB or more can't be stored on an Xbox drive. (An
@@ -780,7 +817,25 @@ impl Scheduler {
                 at: at.clone(),
                 local: local.clone(),
                 remote: remote.clone(),
+                range: None,
             },
+            (Loc::Image(image, inner), Loc::Remote(at, remote)) => {
+                match crate::xiso::cached(image) {
+                    Err(e) => Step::Impossible(e),
+                    Ok(img) => match img.find(inner) {
+                        Some(e) if !e.dir => Step::Upload {
+                            at: at.clone(),
+                            local: image.clone(),
+                            remote: remote.clone(),
+                            range: Some((e.offset, e.size)),
+                        },
+                        _ => Step::Impossible(format!("{inner} is not in the disc image")),
+                    },
+                }
+            }
+            (Loc::Image(..), _) => {
+                Step::Impossible("files in a disc image can only be sent to a server".into())
+            }
             (Loc::Remote(_, _), Loc::Remote(_, _)) if job.staged && self.wants_extract(job) => {
                 Step::Extract(self.staging_path(job))
             }
@@ -790,6 +845,7 @@ impl Scheduler {
                         at: to.clone(),
                         local: self.staging_path(job),
                         remote: dst.clone(),
+                        range: None,
                     }
                 } else {
                     Step::Download {
@@ -798,6 +854,9 @@ impl Scheduler {
                         local: self.staging_path(job),
                     }
                 }
+            }
+            (_, Loc::Image(..)) => {
+                Step::Impossible("nothing can be copied into a disc image".into())
             }
             (Loc::Local(_), Loc::Local(_)) => {
                 Step::Impossible("copying between local folders isn't supported".into())
@@ -867,6 +926,7 @@ impl Scheduler {
                 size,
                 dst_dir,
             } => {
+                let (src, is_dir, size) = self.as_game_folder(src, is_dir, size, &dst_dir);
                 let dst = self.dst_child(&dst_dir, &src.name(), &mut HashSet::new());
                 let duplicate = self
                     .jobs
@@ -1160,7 +1220,12 @@ impl Scheduler {
                         stop,
                     }
                 }
-                Step::Upload { local, remote, .. } => {
+                Step::Upload {
+                    local,
+                    remote,
+                    range,
+                    ..
+                } => {
                     let stop = Arc::new(AtomicBool::new(false));
                     self.lanes[idx].busy = Some(Busy::Transfer {
                         id,
@@ -1170,6 +1235,7 @@ impl Scheduler {
                         id,
                         local,
                         remote,
+                        range,
                         stop,
                     }
                 }
@@ -1182,6 +1248,7 @@ impl Scheduler {
                     Work::Mkdir { id, remote: path }
                 }
                 Step::ExpandLocal(_)
+                | Step::ExpandImage(..)
                 | Step::Verify(_)
                 | Step::Extract(_)
                 | Step::Finish
@@ -1214,6 +1281,10 @@ impl Scheduler {
                 match self.step(&self.jobs[i]) {
                     Step::ExpandLocal(dir) => {
                         let result = read_local_dir(&dir);
+                        self.expanded(i, result);
+                    }
+                    Step::ExpandImage(image, inner) => {
+                        let result = read_image_dir(&image, &inner);
                         self.expanded(i, result);
                     }
                     Step::Verify(file) => {
@@ -1390,7 +1461,7 @@ impl Scheduler {
                     .unwrap_or_else(|| name.clone());
                 let parent = match &self.jobs[i].dst {
                     Loc::Remote(at, path) => Loc::Remote(at.clone(), crate::ftp::parent(path)),
-                    Loc::Local(_) => unreachable!("to_server"),
+                    Loc::Local(_) | Loc::Image(..) => unreachable!("to_server"),
                 };
                 let dst = self.dst_child(&parent, &folder_name, &mut HashSet::new());
                 let cleanup = self.staging_job_dir(&self.jobs[i]);
@@ -1615,9 +1686,16 @@ impl Scheduler {
                         let src = match &parent.src {
                             Loc::Local(p) => Loc::Local(p.join(&e.name)),
                             Loc::Remote(r, p) => Loc::Remote(r.clone(), ftp::join(p, &e.name)),
+                            Loc::Image(..) => parent.src.join(&e.name),
                         };
-                        let dst = self.dst_child(&parent.dst, &e.name, &mut taken);
-                        self.new_job(src, dst, e.kind == EntryKind::Dir, e.size)
+                        let (src, is_dir, size) = self.as_game_folder(
+                            src,
+                            e.kind == EntryKind::Dir,
+                            e.size,
+                            &parent.dst,
+                        );
+                        let dst = self.dst_child(&parent.dst, &src.name(), &mut taken);
+                        self.new_job(src, dst, is_dir, size)
                     })
                     .collect();
                 // Announce the contents before marking the folder done, so
@@ -1764,6 +1842,26 @@ fn is_reserved_device_name(name: &str) -> bool {
         })
 }
 
+/// What is directly inside a folder of a disc image, as listing entries.
+fn read_image_dir(image: &Path, inner: &str) -> Result<Vec<Entry>, String> {
+    let img = crate::xiso::cached(image)?;
+    let entries = img
+        .children(inner)
+        .filter(|e| !crate::xiso::is_disc_only(&e.path))
+        .map(|e| Entry {
+            name: e.path.rsplit('/').next().unwrap_or_default().to_string(),
+            kind: if e.dir {
+                EntryKind::Dir
+            } else {
+                EntryKind::File
+            },
+            size: e.size,
+            modified: None,
+        })
+        .collect();
+    Ok(entries)
+}
+
 fn read_local_dir(dir: &Path) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
@@ -1847,6 +1945,7 @@ enum Work {
         id: JobId,
         local: PathBuf,
         remote: String,
+        range: Option<(u64, u64)>,
         stop: Arc<AtomicBool>,
     },
     Expand {
@@ -2185,12 +2284,24 @@ async fn run_work(
             id,
             local,
             remote,
+            range,
             stop,
         } => {
             let mut meter = Meter::new(id, lane, reports);
-            let r = session
-                .upload(&local, &remote, &stop, |d, t| meter.update(d, t))
-                .await;
+            let r = match range {
+                None => {
+                    session
+                        .upload(&local, &remote, &stop, |d, t| meter.update(d, t))
+                        .await
+                }
+                Some((offset, len)) => {
+                    session
+                        .upload_range(&local, offset, len, &remote, &stop, |d, t| {
+                            meter.update(d, t)
+                        })
+                        .await
+                }
+            };
             let gone = r.as_ref().is_err_and(lost);
             report(Report::Transferred {
                 lane,
@@ -2399,6 +2510,111 @@ mod tests {
         let mut other = job(local, to("nas"), false);
         other.size = crate::fatx::MAX_FILE + 1;
         assert!(matches!(s.step(&other), Step::Upload { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_disc_image_sent_to_an_xbox_goes_in_as_its_game_folder() {
+        let dir = std::env::temp_dir().join(format!("larnax-img-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let iso = dir.join("Halo 2.iso");
+        crate::xiso::tests::write_image(&iso, 0);
+        let plain = dir.join("notes.iso");
+        std::fs::write(&plain, b"not a disc").unwrap();
+        let (events, _rx) = mpsc::unbounded_channel();
+        let server = |id: &str, fatx: bool| FtpServer {
+            id: id.into(),
+            fatx,
+            ..FtpServer::default()
+        };
+        let (mut s, _reports) = Scheduler::new(
+            EngineConfig {
+                queue_file: None,
+                staging_dir: dir.join("stage"),
+                servers: vec![server("box", true), server("nas", false)],
+                ..EngineConfig::default()
+            },
+            events,
+        );
+        let to = |id: &str| Loc::Remote(Remote::Ftp(id.into()), "/E/Games".into());
+        let queue = |s: &mut Scheduler, p: &PathBuf, id: &str| {
+            s.command(Command::Enqueue {
+                src: Loc::Local(p.clone()),
+                is_dir: false,
+                size: 99,
+                dst_dir: to(id),
+            });
+        };
+        queue(&mut s, &iso, "box");
+        // On the Xbox: the image becomes a folder named after it, and
+        // (folders being opened at once) what is in it is queued too.
+        assert_eq!(s.jobs[0].src, Loc::Image(iso.clone(), String::new()));
+        assert!(s.jobs[0].is_dir && s.jobs[0].expanded);
+        assert_eq!(
+            s.jobs[0].dst,
+            Loc::Remote(Remote::Ftp("box".into()), "/E/Games/Halo 2".into())
+        );
+        let find =
+            |s: &Scheduler, name: &str| s.jobs.iter().find(|j| j.src.name() == name).cloned();
+        let names: Vec<_> = s.jobs[1..].iter().map(|j| j.dst.name()).collect();
+        assert!(
+            ["Empty", "Media", "default.xbe", "a.bin"]
+                .iter()
+                .all(|n| names.iter().any(|m| m == n))
+        );
+        // A file goes out as a piece of the image.
+        let xbe = find(&s, "default.xbe").unwrap();
+        match s.step(&xbe) {
+            Step::Upload {
+                local,
+                range: Some((offset, len)),
+                remote,
+                ..
+            } => {
+                assert_eq!(local, iso);
+                assert_eq!(remote, "/E/Games/Halo 2/default.xbe");
+                let image = crate::xiso::cached(&iso).unwrap();
+                let e = image.find("default.xbe").unwrap();
+                assert_eq!((offset, len), (e.offset, e.size));
+            }
+            _ => panic!("expected a ranged upload"),
+        }
+        let a = find(&s, "a.bin").unwrap();
+        assert_eq!(a.dst.name(), "a.bin");
+        assert!(matches!(&a.dst, Loc::Remote(_, p) if p == "/E/Games/Halo 2/Media/a.bin"));
+
+        // A folder holding an image sends it as a game folder too.
+        let games = dir.join("games");
+        std::fs::create_dir_all(&games).unwrap();
+        std::fs::copy(&iso, games.join("Other.iso")).unwrap();
+        s.command(Command::Enqueue {
+            src: Loc::Local(games),
+            is_dir: true,
+            size: 0,
+            dst_dir: to("box"),
+        });
+        let other = find(&s, "Other").unwrap();
+        assert!(other.is_dir && matches!(&other.src, Loc::Image(..)));
+        assert!(matches!(&other.dst, Loc::Remote(_, p) if p == "/E/Games/games/Other"));
+
+        // A cut-off image becomes a folder job that fails with the reason.
+        let cut = dir.join("Cut.iso");
+        std::fs::copy(&iso, &cut).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&cut).unwrap().set_len(41 * 2048).unwrap();
+        queue(&mut s, &cut, "box");
+        let j = s.jobs.last().unwrap();
+        assert!(matches!(&j.src, Loc::Image(..)));
+        assert!(read_image_dir(&cut, "").unwrap_err().contains("incomplete"));
+
+        // Not a disc image: sent as the file it is. Other servers get the
+        // image file itself.
+        let before = s.jobs.len();
+        queue(&mut s, &plain, "box");
+        queue(&mut s, &iso, "nas");
+        assert_eq!(s.jobs.len(), before + 2);
+        assert_eq!(s.jobs[before].src, Loc::Local(plain));
+        assert!(!s.jobs[before].is_dir);
+        assert_eq!(s.jobs[before + 1].src, Loc::Local(iso.clone()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Xbins refuses a second connection at the same time, so there is

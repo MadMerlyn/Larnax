@@ -10,7 +10,7 @@ use suppaftp::tokio::AsyncFtpStream;
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, Status};
 use tokio::fs::{self, OpenOptions};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -356,15 +356,34 @@ impl Session {
         local: &Path,
         remote: &str,
         stop: &AtomicBool,
-        mut progress: impl FnMut(u64, u64),
+        progress: impl FnMut(u64, u64),
     ) -> Result<Outcome> {
         let total = fs::metadata(local).await?.len();
+        self.upload_range(local, 0, total, remote, stop, progress)
+            .await
+    }
+
+    /// Sends `len` bytes of `local` from `offset` on as `remote`: one file
+    /// out of a disc image, say.
+    pub async fn upload_range(
+        &mut self,
+        local: &Path,
+        offset: u64,
+        len: u64,
+        remote: &str,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(u64, u64),
+    ) -> Result<Outcome> {
+        let total = len;
         if let Some((parent, _)) = remote.rsplit_once('/')
             && !parent.is_empty()
         {
             self.mkdir_all(parent).await?;
         }
         let mut file = fs::File::open(local).await?;
+        if offset > 0 {
+            file.seek(std::io::SeekFrom::Start(offset)).await?;
+        }
         let mut stream = timed(self.ftp.put_with_stream(remote)).await?;
         let mut buf = vec![0u8; CHUNK];
         let mut done = 0u64;
@@ -379,9 +398,14 @@ impl Session {
                 }
                 return Ok(Outcome::Stopped);
             }
-            let n = file.read(&mut buf).await?;
-            if n == 0 {
+            let want = (total - done).min(buf.len() as u64) as usize;
+            if want == 0 {
                 break;
+            }
+            let n = file.read(&mut buf[..want]).await?;
+            if n == 0 {
+                // The file ends before the length it was said to have.
+                return Err(Error::Io(std::io::ErrorKind::UnexpectedEof.into()));
             }
             match timeout(IO_TIMEOUT, stream.write_all(&buf[..n])).await {
                 Ok(r) => r?,

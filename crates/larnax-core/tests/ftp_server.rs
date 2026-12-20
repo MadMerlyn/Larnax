@@ -798,3 +798,115 @@ async fn finds_game_and_app_folders_on_the_drives() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// One directory entry of a disc image table, chained left to right.
+fn xdvdfs_table(entries: &[(&str, u32, u32, bool)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut starts = Vec::new();
+    for (name, ..) in entries {
+        starts.push(out.len());
+        out.resize(out.len() + (14 + name.len()).div_ceil(4) * 4, 0);
+    }
+    for (i, (name, sector, len, dir)) in entries.iter().enumerate() {
+        let at = starts[i];
+        let right = starts.get(i + 1).map_or(0, |s| (s / 4) as u16);
+        out[at + 2..at + 4].copy_from_slice(&right.to_le_bytes());
+        out[at + 4..at + 8].copy_from_slice(&sector.to_le_bytes());
+        out[at + 8..at + 12].copy_from_slice(&len.to_le_bytes());
+        out[at + 12] = if *dir { 0x10 } else { 0x20 };
+        out[at + 13] = name.len() as u8;
+        out[at + 14..at + 14 + name.len()].copy_from_slice(name.as_bytes());
+    }
+    out.resize(out.len().div_ceil(2048) * 2048, 0xFF);
+    out
+}
+
+#[tokio::test]
+async fn disc_images_are_sent_as_game_folders() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    // An image with default.xbe and Media/clip.bin, whose contents are
+    // recognisable and not a multiple of a sector.
+    let work = scratch("iso");
+    let xbe: Vec<u8> = (0..5_000).map(|i| (i * 7 % 253) as u8).collect();
+    let clip: Vec<u8> = (0..70_001).map(|i| (i * 13 % 251) as u8).collect();
+    let image = work.join("Test Game.iso");
+    let mut bytes = vec![0u8; 200 * 2048];
+    let mut put = |sector: usize, data: &[u8]| {
+        bytes[sector * 2048..sector * 2048 + data.len()].copy_from_slice(data);
+    };
+    let mut volume = vec![0u8; 2048];
+    volume[..20].copy_from_slice(b"MICROSOFT*XBOX*MEDIA");
+    let root = xdvdfs_table(&[
+        ("Media", 60, 2048, true),
+        ("default.xbe", 40, xbe.len() as u32, false),
+    ]);
+    volume[20..24].copy_from_slice(&30u32.to_le_bytes());
+    volume[24..28].copy_from_slice(&(root.len() as u32).to_le_bytes());
+    put(32, &volume);
+    put(30, &root);
+    put(40, &xbe);
+    put(
+        60,
+        &xdvdfs_table(&[("clip.bin", 70, clip.len() as u32, false)]),
+    );
+    put(70, &clip);
+    std::fs::write(&image, &bytes).unwrap();
+
+    let base = format!("/iso-{}", fastrand::u32(..));
+    let srv = |id: &str, fatx: bool| FtpServer {
+        id: id.into(),
+        name: id.into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx,
+    };
+    let (engine, mut events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: work.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![srv("box", true)]);
+    let at = Remote::Ftp("box".into());
+    engine
+        .op(at.clone(), FsOp::Mkdir(base.clone()))
+        .await
+        .unwrap();
+    engine.enqueue(
+        Loc::Local(image.clone()),
+        false,
+        bytes.len() as u64,
+        Loc::Remote(at.clone(), base.clone()),
+    );
+    assert_eq!(settle(&mut events).await, Vec::<String>::new());
+
+    let back = work.join("back");
+    for (remote, want) in [
+        (format!("{base}/Test Game/default.xbe"), &xbe),
+        (format!("{base}/Test Game/Media/clip.bin"), &clip),
+    ] {
+        let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+        let stop = AtomicBool::new(false);
+        let out = back.join(remote.rsplit('/').next().unwrap());
+        std::fs::create_dir_all(&back).unwrap();
+        s.download(&remote, &out, &stop, |_, _| {}).await.unwrap();
+        assert_eq!(&std::fs::read(&out).unwrap(), want, "{remote}");
+        s.quit().await;
+    }
+    engine
+        .op(
+            at,
+            FsOp::Delete {
+                path: base,
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(work);
+}

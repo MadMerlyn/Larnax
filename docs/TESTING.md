@@ -82,6 +82,9 @@ This is the part least tested so far, so please be thorough. Back up anything im
 - [ ] Browsing into another folder while titles are still filling in isn't held up.
 - [ ] The same on your PC: a local folder of Xbox apps shows titles too.
 - [ ] Apps with a title image show it as a small icon between the name and the title, once the titles are in. Hovering shows it large. Apps without one (much homebrew) just show the title. Say if an icon looks wrong (garbled, wrong colours, upside down), and which app it was.
+- [ ] Copy a game disc image (.iso or .xiso of an original Xbox game) from your PC to the Xbox's Games folder (F5). The queue shows a folder named after the image, then its files one by one; no copy of the image is made on your PC. The game runs from the Xbox's menu. Note that `$SystemUpdate` (the disc's dashboard update) is left out on purpose.
+- [ ] A disc image that is cut short, or isn't an Xbox image, is not sent as a folder (the second is sent as the plain file, or refused if over 4 GB); say what you saw.
+- [ ] The same image copied to a non-Xbox FTP server goes as the .iso file itself.
 
 ## Checksums
 
