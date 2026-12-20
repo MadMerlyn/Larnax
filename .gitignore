@@ -11,3 +11,6 @@ larnax.toml
 Thumbs.db
 .vscode/
 .idea/
+
+# Non-project reference files
+xtp_ref/
