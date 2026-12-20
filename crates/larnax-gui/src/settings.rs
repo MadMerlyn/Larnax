@@ -38,6 +38,12 @@ pub struct Settings {
     /// Crawl Xbins in the background (while its connection is idle) for
     /// the search index.
     pub index: bool,
+    /// Ask GitHub for a newer Larnax at start (at most every 20 hours).
+    pub check_updates: bool,
+    /// When a check last worked, in Unix seconds (0: never).
+    pub last_update_check: u64,
+    /// A version the user chose to skip: no badge for it or older ones.
+    pub skipped_update: Option<String>,
     pub show_log: bool,
     pub panes: [PaneSettings; 2],
     pub queue_height: f32,
@@ -69,6 +75,9 @@ impl Default for Settings {
             verify: true,
             raw_irc: false,
             index: true,
+            check_updates: true,
+            last_update_check: 0,
+            skipped_update: None,
             show_log: false,
             // Local folder on the left, Xbins on the right.
             panes: [
@@ -119,5 +128,13 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.panes[0].endpoint, Endpoint::Local);
         assert_eq!(s.panes[1].endpoint, Endpoint::Xbins);
+    }
+
+    #[test]
+    fn older_settings_files_check_for_updates() {
+        let s: Settings = serde_json::from_str(r#"{"index": false}"#).unwrap();
+        assert!(s.check_updates);
+        assert_eq!(s.last_update_check, 0);
+        assert_eq!(s.skipped_update, None);
     }
 }

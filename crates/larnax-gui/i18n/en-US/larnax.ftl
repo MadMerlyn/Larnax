@@ -305,3 +305,33 @@ saves-queued =
 saves-deleted = deleted saves: { $n }
 saves-imported = added saves to the library: { $n }
 saves-import-none = no saved games found in { $path }
+
+# updates
+
+update-badge = update { $version }
+update-badge-tip = A newer Larnax is out: click for details
+update-title = LARNAX UPDATE
+update-available = Larnax { $version } is out (you have { $current })
+update-no-notes = No release notes.
+update-trust = Checked against the release's SHA-256 before it is installed. Releases are not code-signed.
+update-no-install = Larnax can't install updates by itself on this system: download it from the release page.
+update-no-file = This release has no download with a checksum for this system: download it from the release page.
+update-transfers =
+    { $n ->
+        [one] 1 transfer is in progress. It is saved and carries on after the restart.
+       *[other] { $n } transfers are in progress. They are saved and carry on after the restart.
+    }
+update-install = INSTALL AND RESTART
+update-downloading = downloading { $got } of { $size }
+update-installing = checking and installing…
+update-restarting = restarting…
+update-open-page = OPEN RELEASE PAGE
+update-skip = SKIP THIS VERSION
+update-later = LATER
+update-no-folder = Larnax can't find its settings folder to download the update into.
+update-newest = You have the newest version.
+setup-updates = UPDATES
+setup-updates-check = Check for updates at start
+setup-updates-now = CHECK NOW
+setup-updates-checking = CHECKING…
+setup-updates-note = Asks github.com for the newest release and sends nothing else: the request names only this version of Larnax.

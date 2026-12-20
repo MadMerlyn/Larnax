@@ -280,3 +280,33 @@ saves-queued =
 saves-deleted = Spielstände gelöscht: { $n }
 saves-imported = Spielstände zur Bibliothek hinzugefügt: { $n }
 saves-import-none = keine Spielstände in { $path } gefunden
+
+# updates
+
+update-badge = Update { $version }
+update-badge-tip = Eine neuere Larnax-Version ist da: für Details klicken
+update-title = LARNAX-UPDATE
+update-available = Larnax { $version } ist erschienen (installiert: { $current })
+update-no-notes = Keine Versionshinweise.
+update-trust = Wird vor dem Installieren mit der SHA-256-Prüfsumme des Release abgeglichen. Releases sind nicht codesigniert.
+update-no-install = Auf diesem System kann Larnax Updates nicht selbst installieren: bitte von der Release-Seite herunterladen.
+update-no-file = Dieses Release hat für dieses System keinen Download mit Prüfsumme: bitte von der Release-Seite herunterladen.
+update-transfers =
+    { $n ->
+        [one] 1 Übertragung läuft. Sie ist gespeichert und geht nach dem Neustart weiter.
+       *[other] { $n } Übertragungen laufen. Sie sind gespeichert und gehen nach dem Neustart weiter.
+    }
+update-install = INSTALLIEREN UND NEU STARTEN
+update-downloading = lade { $got } von { $size }
+update-installing = prüfe und installiere…
+update-restarting = starte neu…
+update-open-page = RELEASE-SEITE ÖFFNEN
+update-skip = DIESE VERSION ÜBERSPRINGEN
+update-later = SPÄTER
+update-no-folder = Larnax findet seinen Einstellungsordner nicht, um das Update dorthin zu laden.
+update-newest = Das ist die neueste Version.
+setup-updates = UPDATES
+setup-updates-check = Beim Start nach Updates suchen
+setup-updates-now = JETZT PRÜFEN
+setup-updates-checking = PRÜFE…
+setup-updates-note = Fragt github.com nach dem neuesten Release und sendet sonst nichts: die Anfrage nennt nur diese Larnax-Version.

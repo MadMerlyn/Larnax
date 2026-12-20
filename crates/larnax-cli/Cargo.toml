@@ -9,7 +9,7 @@ authors.workspace = true
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
-larnax-core = { version = "0.5.4", path = "../larnax-core" }
+larnax-core = { version = "0.5.5", path = "../larnax-core" }
 tokio = { version = "1.54.2", features = ["full"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

@@ -142,6 +142,21 @@ On by default: Setup (F9) → Archives.
 - [ ] Setup (F9) → Language switches everything at once, and the choice is kept after a restart. SYSTEM goes back to following the system.
 - [ ] If you speak one of these languages: note anything that reads oddly, is wrong, or is cut off, with a screenshot. These translations are drafts.
 
+## Updates
+
+Larnax asks GitHub for a newer release at start (at most every 20 hours) and, on Windows, can install it. Most of this can only be tried once a release newer than yours exists; until then, check what you can and say which items you couldn't try.
+
+- [ ] Setup (F9) → Updates: "Check for updates at start" can be turned off and on, and stays as you left it after a restart.
+- [ ] With no newer release out, CHECK NOW shows "YOU HAVE THE NEWEST VERSION" under the button (and in the log, Ctrl+L). With the network unplugged it shows the reason in amber instead, and nothing pops up.
+- [ ] `larnax-cli update` says the same from the command line (it only checks, never installs).
+- [ ] With a newer release out (testers with a build tool: lower `version` in `Cargo.toml`, e.g. to 0.0.1, and build), the header shows UPDATE and the new version within a few seconds of starting. It doesn't cover the title or the status box; on a narrow window it takes the status box's place.
+- [ ] Clicking it opens the update dialog: the new and your version, the release notes (scrollable), and the line about the SHA-256 check. OPEN RELEASE PAGE opens the release in your browser; LATER closes the dialog and the badge stays.
+- [ ] SKIP THIS VERSION hides the badge, also after a restart; it comes back only for a newer version than the one skipped.
+- [ ] **Windows:** with a download running, INSTALL AND RESTART first says how many transfers are in progress; CANCEL goes back. Confirming shows the download's progress, then Larnax closes and the new version starts by itself, with the panes and queue as they were and the transfers carrying on.
+- [ ] **Windows:** after the restart the header shows the new version, `larnax.exe.old` is next to `larnax.exe` for a moment at most, and it's gone after the next start.
+- [ ] **Windows:** in a folder you can't write to (e.g. under Program Files), INSTALL AND RESTART fails with a clear amber message, the dialog's buttons still work, and the old version keeps running.
+- [ ] **Linux / macOS:** the dialog has no INSTALL button and says to download the new version from the release page.
+
 ## Reporting a problem
 
 One report per problem, copied from this template. Screenshots of the window and the log (Ctrl+L) help most. Post it to [GitHub Issues](https://github.com/MadMerlyn/Larnax/issues) with the title "TESTING - Issues Found".

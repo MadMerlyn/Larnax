@@ -289,3 +289,29 @@ saves-queued = zapisy dodane do kolejki: { $n } — zobacz kolejkę
 saves-deleted = usunięte zapisy: { $n }
 saves-imported = zapisy dodane do biblioteki: { $n }
 saves-import-none = nie znaleziono zapisów gier w { $path }
+
+# updates
+
+update-badge = aktualizacja { $version }
+update-badge-tip = Jest nowsza wersja Larnax: kliknij, aby zobaczyć szczegóły
+update-title = AKTUALIZACJA LARNAX
+update-available = Wyszedł Larnax { $version } (masz { $current })
+update-no-notes = Brak informacji o wydaniu.
+update-trust = Przed instalacją sprawdzany sumą SHA-256 z wydania. Wydania nie są podpisane cyfrowo.
+update-no-install = Na tym systemie Larnax nie zainstaluje aktualizacji sam: pobierz ją ze strony wydania.
+update-no-file = To wydanie nie ma pliku z sumą kontrolną dla tego systemu: pobierz je ze strony wydania.
+update-transfers = Trwające transfery: { $n }. Są zapisane i będą kontynuowane po ponownym uruchomieniu.
+update-install = ZAINSTALUJ I URUCHOM PONOWNIE
+update-downloading = pobieranie { $got } z { $size }
+update-installing = sprawdzanie i instalowanie…
+update-restarting = ponowne uruchamianie…
+update-open-page = OTWÓRZ STRONĘ WYDANIA
+update-skip = POMIŃ TĘ WERSJĘ
+update-later = PÓŹNIEJ
+update-no-folder = Larnax nie może znaleźć swojego folderu ustawień, do którego pobrałby aktualizację.
+update-newest = Masz najnowszą wersję.
+setup-updates = AKTUALIZACJE
+setup-updates-check = Sprawdzaj aktualizacje przy starcie
+setup-updates-now = SPRAWDŹ TERAZ
+setup-updates-checking = SPRAWDZANIE…
+setup-updates-note = Pyta github.com o najnowsze wydanie i nie wysyła nic więcej: zapytanie podaje tylko tę wersję Larnax.

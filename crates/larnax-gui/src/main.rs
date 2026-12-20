@@ -17,6 +17,7 @@ mod servers;
 mod settings;
 mod sound;
 mod theme;
+mod updates;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

@@ -11,6 +11,7 @@ pub mod index;
 pub mod irc;
 pub mod lan;
 pub mod saves;
+pub mod update;
 pub mod xbe;
 pub mod xiso;
 

@@ -33,6 +33,7 @@ lists what to try and how to report problems.
 - Searches Xbins instantly (Alt+F7) from an index built in the background while the connection is idle, and shows what's new
 - A saved-games manager (Ctrl+S): an Xbox's saves and a library of copies on your PC side by side, with each game's name and picture, copied either way through the queue
 - A download queue that resumes interrupted transfers and retries with backoff
+- Tells you when a newer Larnax is out and, on Windows, installs it after checking its SHA-256
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
 
@@ -43,6 +44,18 @@ page. They aren't signed yet: on Windows, SmartScreen may warn about an unknown 
 **More info**, then **Run anyway**); on macOS, right-click Larnax.app and choose **Open** the first time.
 On Linux, run `./install.sh` in the unpacked folder to add Larnax to your app menu
 (`./install.sh --remove` takes it out again).
+
+### Updates
+
+At start (at most once every 20 hours) Larnax asks GitHub for the newest release; the request
+carries nothing but Larnax's version. When there is a newer one, the header shows **UPDATE x.y.z**:
+click it for the release notes. On Windows, **INSTALL AND RESTART** downloads the release, checks
+it against the SHA-256 the release lists, swaps the program (the old one is kept as
+`larnax.exe.old` until the next start) and starts the new version; transfers in the queue carry on
+after the restart. Releases are not code-signed, so the checksum guards against a damaged or
+altered download, not against someone in control of the release itself. On Linux and macOS,
+download the new version from the release page. Setup (F9) → Updates turns the check off, or
+checks now. `larnax-cli update` checks from the command line (it doesn't install).
 
 ## Building
 
@@ -120,7 +133,7 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
 | Ctrl+G | Go to a game or app folder on an Xbox, with each drive's free space (NEW folders are made when opened) |
 | Ctrl+S | Saved games: the Xbox's saves and your PC library side by side; copy either way, delete, or add saves from a folder (Ctrl+R reads both again) |
-| F9 | Setup (theme, motion, sound, archives, Xbins index) |
+| F9 | Setup (theme, motion, sound, archives, Xbins index, updates) |
 | F10 | Quit |
 
 ## Languages

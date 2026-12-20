@@ -602,6 +602,7 @@ impl Saves {
             .backdrop_color(Color32::from_black_alpha(120))
             .show(ctx, |ui| {
                 ui.set_width(480.0);
+                #[allow(clippy::needless_late_init)]
                 let ok_text;
                 let mut allowed = true;
                 match confirm {

@@ -300,3 +300,33 @@ saves-queued =
 saves-deleted = sauvegardes supprimées : { $n }
 saves-imported = sauvegardes ajoutées à la bibliothèque : { $n }
 saves-import-none = aucune sauvegarde trouvée dans { $path }
+
+# updates
+
+update-badge = mise à jour { $version }
+update-badge-tip = Une version plus récente de Larnax est sortie : cliquez pour les détails
+update-title = MISE À JOUR DE LARNAX
+update-available = Larnax { $version } est sorti (vous avez { $current })
+update-no-notes = Pas de notes de version.
+update-trust = Vérifiée avec le SHA-256 de la version avant d'être installée. Les versions ne sont pas signées.
+update-no-install = Sur ce système, Larnax ne peut pas s'installer lui-même : téléchargez-le depuis la page de la version.
+update-no-file = Cette version n'a pas de téléchargement avec somme de contrôle pour ce système : téléchargez-le depuis la page de la version.
+update-transfers =
+    { $n ->
+        [one] 1 transfert est en cours. Il est enregistré et reprend après le redémarrage.
+       *[other] { $n } transferts sont en cours. Ils sont enregistrés et reprennent après le redémarrage.
+    }
+update-install = INSTALLER ET REDÉMARRER
+update-downloading = téléchargement : { $got } sur { $size }
+update-installing = vérification et installation…
+update-restarting = redémarrage…
+update-open-page = OUVRIR LA PAGE DE LA VERSION
+update-skip = IGNORER CETTE VERSION
+update-later = PLUS TARD
+update-no-folder = Larnax ne trouve pas son dossier de réglages pour y télécharger la mise à jour.
+update-newest = Vous avez la version la plus récente.
+setup-updates = MISES À JOUR
+setup-updates-check = Chercher les mises à jour au démarrage
+setup-updates-now = CHERCHER MAINTENANT
+setup-updates-checking = RECHERCHE…
+setup-updates-note = Demande à github.com la version la plus récente et n'envoie rien d'autre : la requête ne donne que cette version de Larnax.

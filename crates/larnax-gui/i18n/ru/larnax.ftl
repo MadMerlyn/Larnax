@@ -271,3 +271,29 @@ saves-queued = в очередь добавлено сохранений: { $n }
 saves-deleted = удалено сохранений: { $n }
 saves-imported = добавлено в библиотеку сохранений: { $n }
 saves-import-none = в { $path } не найдено сохранений
+
+# updates
+
+update-badge = обновление { $version }
+update-badge-tip = Вышла новая версия Larnax: нажмите, чтобы узнать подробности
+update-title = ОБНОВЛЕНИЕ LARNAX
+update-available = Вышел Larnax { $version } (у вас { $current })
+update-no-notes = Описания выпуска нет.
+update-trust = Перед установкой сверяется с SHA-256 из выпуска. Выпуски не подписаны цифровой подписью.
+update-no-install = На этой системе Larnax не может сам установить обновление: скачайте его со страницы выпуска.
+update-no-file = В этом выпуске нет файла с контрольной суммой для этой системы: скачайте его со страницы выпуска.
+update-transfers = Незавершённых передач: { $n }. Они сохранены и продолжатся после перезапуска.
+update-install = УСТАНОВИТЬ И ПЕРЕЗАПУСТИТЬ
+update-downloading = загрузка { $got } из { $size }
+update-installing = проверка и установка…
+update-restarting = перезапуск…
+update-open-page = ОТКРЫТЬ СТРАНИЦУ ВЫПУСКА
+update-skip = ПРОПУСТИТЬ ЭТУ ВЕРСИЮ
+update-later = ПОЗЖЕ
+update-no-folder = Larnax не находит свою папку настроек, чтобы скачать туда обновление.
+update-newest = У вас самая новая версия.
+setup-updates = ОБНОВЛЕНИЯ
+setup-updates-check = Проверять обновления при запуске
+setup-updates-now = ПРОВЕРИТЬ СЕЙЧАС
+setup-updates-checking = ПРОВЕРКА…
+setup-updates-note = Спрашивает у github.com самый новый выпуск и больше ничего не отправляет: в запросе есть только эта версия Larnax.

@@ -139,7 +139,7 @@ pub fn open(path: &Path) -> Result<Image, String> {
         if dir.matches('/').count() >= MAX_DEPTH {
             return Err("the image's folders are nested too deeply".into());
         }
-        table_bytes += size as u64;
+        table_bytes += size;
         if table_bytes > MAX_TABLE_TOTAL {
             return Err("the image has a damaged directory".into());
         }

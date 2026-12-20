@@ -86,6 +86,9 @@ enum Cmd {
         #[arg(long, default_value_t = 21)]
         port: u16,
     },
+    /// Check GitHub for a newer Larnax. Only looks: nothing is downloaded or
+    /// installed (the app does that). Doesn't use Xbins.
+    Update,
     /// Show local XBE files' titles and title images. Doesn't use Xbins.
     Xbe {
         #[arg(required = true)]
@@ -109,6 +112,9 @@ async fn main() -> Result<()> {
 
     if let Cmd::Scan { port } = &cli.cmd {
         return scan(*port).await;
+    }
+    if let Cmd::Update = &cli.cmd {
+        return tokio::task::spawn_blocking(update_check).await?;
     }
     if let Cmd::Xbe { files, dump } = &cli.cmd {
         return xbe_info(files, dump.as_deref());
@@ -137,7 +143,11 @@ async fn main() -> Result<()> {
     tokio::spawn(print_events(events, cli.verbose, jobs_tx));
 
     let result = match cli.cmd {
-        Cmd::Login { .. } | Cmd::Scan { .. } | Cmd::Xbe { .. } | Cmd::Search { .. } => {
+        Cmd::Login { .. }
+        | Cmd::Scan { .. }
+        | Cmd::Xbe { .. }
+        | Cmd::Search { .. }
+        | Cmd::Update => {
             unreachable!()
         }
         Cmd::Ls { path } => ls(&engine, &path).await,
@@ -584,6 +594,23 @@ fn job_path(job: &Job) -> String {
         Loc::Local(p) => p.display().to_string(),
         Loc::Image(p, inner) => format!("{}!/{inner}", p.display()),
     }
+}
+
+fn update_check() -> Result<()> {
+    use larnax_core::update;
+    let current = env!("CARGO_PKG_VERSION");
+    println!("this is Larnax {current}");
+    match update::check(&update::Web::new(), current, update::platform()).map_err(anyhow::Error::msg)? {
+        None => println!("no newer release"),
+        Some(r) => {
+            println!("Larnax {} is out: {}", r.version, r.page);
+            match &r.asset {
+                Some(a) => println!("  {} ({}), SHA-256 {}", a.name, human(a.size), a.sha256),
+                None => println!("  no file for this system with a known checksum"),
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn scan(port: u16) -> Result<()> {

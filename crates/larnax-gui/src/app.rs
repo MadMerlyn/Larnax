@@ -21,6 +21,7 @@ use larnax_core::ftp::{self, Entry};
 use larnax_core::index::{self as xindex, CrawlEvent, Hit, Index, Stats};
 use larnax_core::lan;
 use larnax_core::saves::{self as core_saves, SaveRef, Title, Udata};
+use larnax_core::update::{self as core_update, Release};
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
@@ -33,6 +34,7 @@ use crate::servers;
 use crate::settings::{PaneSettings, Settings};
 use crate::sound::Sound;
 use crate::theme;
+use crate::updates::{self, Stage, UpdateAction, UpdateDialog};
 
 const LOG_CAP: usize = 2000;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -128,6 +130,16 @@ enum Msg {
     },
     /// Saves found in a folder were added to the library.
     SavesImported(Result<usize, String>),
+    // updates
+    /// A look for a newer Larnax finished; `manual` from Setup's CHECK NOW.
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<Release>, String>,
+    },
+    /// The new version's download got this far.
+    UpdateProgress { got: u64, size: u64 },
+    /// The new version is in place (the program to start), or why not.
+    UpdateInstalled(Result<PathBuf, String>),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -204,6 +216,8 @@ impl ServerForm {
     }
 }
 
+// Only one dialog is open at a time, so the size of the biggest doesn't matter.
+#[allow(clippy::large_enum_variant)]
 enum Dialog {
     MkDir {
         pane: usize,
@@ -234,6 +248,8 @@ enum Dialog {
     GoTo(GoTo),
     /// Saved games on an Xbox and on this computer (Ctrl+S).
     Saves(Saves),
+    /// A newer Larnax is out.
+    Update(UpdateDialog),
 }
 
 enum ServerAction {
@@ -348,6 +364,13 @@ pub struct App {
     /// library and each Xbox (Ctrl+S).
     saves_pc_cache: core_saves::Cache,
     saves_xbox_cache: HashMap<ServerId, core_saves::Cache>,
+    /// A newer release, once a check has found one.
+    update: Option<Release>,
+    update_checking: bool,
+    /// CHECK NOW's result, shown in Setup (text, and whether it's a warning).
+    update_note: Option<(String, bool)>,
+    /// The new version to start once the app has closed.
+    restart: Option<PathBuf>,
 }
 
 impl App {
@@ -511,6 +534,10 @@ impl App {
             folders: HashMap::new(),
             saves_pc_cache: core_saves::Cache::default(),
             saves_xbox_cache: HashMap::new(),
+            update: None,
+            update_checking: false,
+            update_note: None,
+            restart: None,
         }
     }
 
@@ -1016,6 +1043,15 @@ impl App {
                 Msg::SavesQueued { to, result } => self.saves_queued(to, result),
                 Msg::SavesDeleted { n, result } => self.saves_deleted(n, result),
                 Msg::SavesImported(result) => self.saves_imported(result),
+                Msg::UpdateChecked { manual, result } => self.update_checked(manual, result),
+                Msg::UpdateProgress { got, size } => {
+                    if let Some(Dialog::Update(u)) = &mut self.dialog
+                        && matches!(u.stage, Stage::Downloading { .. })
+                    {
+                        u.stage = Stage::Downloading { got, size };
+                    }
+                }
+                Msg::UpdateInstalled(result) => self.update_installed(result),
                 Msg::Scanned(result) => {
                     if let Some(Dialog::Servers {
                         form: Some(form), ..
@@ -2157,11 +2193,42 @@ impl App {
             .map(|(t, c)| painter.layout_no_wrap(t.clone(), font.clone(), *c).size().x)
             .collect();
         let total: f32 = widths.iter().sum::<f32>() + 20.0 * (parts.len() - 1) as f32 + 28.0;
+        // A newer Larnax: a badge left of the status box (or in its place
+        // when the window is too narrow for both).
+        let badge = self
+            .update
+            .as_ref()
+            .filter(|r| updates::badge_shows(Some(r), self.settings.skipped_update.as_deref()))
+            .map(|r| updates::Badge::new(&painter, &r.version));
+        let right = rect.right() - 20.0;
+        let (show_status, badge_left) = updates::header_slots(
+            tbox.right(),
+            right,
+            total,
+            badge.as_ref().map(|b| b.width()),
+        );
         let sbox = Rect::from_min_size(
-            Pos2::new(rect.right() - 20.0 - total, rect.center().y - 15.0),
+            Pos2::new(right - total, rect.center().y - 15.0),
             vec2(total, 30.0),
         );
-        if sbox.left() > tbox.right() + 12.0 {
+        if let (Some(b), Some(left)) = (&badge, badge_left) {
+            let r = Rect::from_min_size(
+                Pos2::new(left, rect.center().y - updates::BADGE_H / 2.0),
+                vec2(b.width(), updates::BADGE_H),
+            );
+            let resp = ui
+                .interact(r, Id::unique("update-badge"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t!("update-badge-tip"));
+            b.paint(&painter, r, resp.hovered());
+            if resp.clicked()
+                && self.dialog.is_none()
+                && let Some(release) = self.update.clone()
+            {
+                self.open_dialog(Dialog::Update(UpdateDialog::new(release)));
+            }
+        }
+        if show_status {
             painter.rect_filled(sbox, 0.0, theme::p().bg.gamma_multiply(0.85));
             painter.rect_stroke(
                 sbox,
@@ -2585,6 +2652,10 @@ impl App {
         let mut saves_action = None;
         // Esc and clicks outside belong to a confirm dialog over the popup.
         let saves_confirming = matches!(&dialog, Dialog::Saves(s) if s.confirm.is_some());
+        // Nor can an update that's downloading or restarting be closed.
+        let update_busy = matches!(&dialog, Dialog::Update(u) if u.stage.busy());
+        let mut update_action = None;
+        let mut check_now = false;
         let frame = Frame::NONE
             .fill(theme::p().panel)
             .stroke(Stroke::new(1.0, theme::p().green))
@@ -2597,7 +2668,7 @@ impl App {
                     (ctx.content_rect().width() - 120.0).clamp(420.0, 900.0)
                 } else if matches!(dialog, Dialog::Saves(_)) {
                     (ctx.content_rect().width() - 80.0).max(560.0)
-                } else if matches!(dialog, Dialog::GoTo(_)) {
+                } else if matches!(dialog, Dialog::GoTo(_) | Dialog::Update(_)) {
                     520.0
                 } else {
                     420.0
@@ -2608,6 +2679,9 @@ impl App {
                     }
                     Dialog::Saves(s) => {
                         saves_action = s.ui(ui);
+                    }
+                    Dialog::Update(u) => {
+                        update_action = u.ui(ui, VERSION, core_update::can_install());
                     }
                     Dialog::Search(s) => {
                         search_action = s.ui(ui, focus, &index_view, now);
@@ -2827,6 +2901,48 @@ impl App {
                         ui.add_space(8.0);
                         ui.checkbox(&mut self.settings.raw_irc, t!("setup-raw-irc"));
                         ui.add_space(8.0);
+                        ui.label(RichText::new(t!("setup-updates")).color(theme::p().dim));
+                        ui.horizontal(|ui| {
+                            ui.checkbox(
+                                &mut self.settings.check_updates,
+                                t!("setup-updates-check"),
+                            );
+                            let label = if self.update_checking {
+                                t!("setup-updates-checking")
+                            } else {
+                                t!("setup-updates-now")
+                            };
+                            check_now = ui
+                                .add_enabled(
+                                    !self.update_checking,
+                                    egui::Button::new(label).small(),
+                                )
+                                .clicked();
+                        });
+                        if let Some((text, warn)) = &self.update_note {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(if *warn {
+                                        format!("⚠ {text}")
+                                    } else {
+                                        text.clone()
+                                    })
+                                    .color(if *warn {
+                                        theme::p().amber
+                                    } else {
+                                        theme::p().green
+                                    })
+                                    .font(theme::font(12.0)),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        ui.label(
+                            RichText::new(t!("setup-updates-note"))
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
+                        );
+                        ui.add_space(8.0);
                         if ui.button(t!("dialog-close")).clicked() {
                             done = true;
                         }
@@ -2944,8 +3060,34 @@ impl App {
                     }
                 }
             });
-        if resp.should_close() && !saves_confirming {
+        if resp.should_close() && !saves_confirming && !update_busy {
             done = true;
+        }
+        if check_now {
+            self.check_for_update(true);
+        }
+        if let Dialog::Update(u) = &mut dialog
+            && let Some(action) = update_action
+        {
+            match action {
+                UpdateAction::Install { confirmed } => {
+                    let transfers = self.open_jobs();
+                    if !confirmed && transfers > 0 {
+                        u.stage = Stage::Confirm { transfers };
+                    } else {
+                        self.install_update(u);
+                    }
+                }
+                UpdateAction::Back => u.stage = Stage::Ready,
+                UpdateAction::OpenPage => ctx.open_url(egui::OpenUrl::new_tab(&u.release.page)),
+                UpdateAction::Skip => {
+                    self.log("UPD", format!("skipping Larnax {}", u.release.version), false);
+                    self.settings.skipped_update = Some(u.release.version.clone());
+                    self.save_settings();
+                    done = true;
+                }
+                UpdateAction::Later => done = true,
+            }
         }
         if let Dialog::Saves(s) = &mut dialog
             && let Some(a) = s.confirm_ui(ctx)
@@ -3064,7 +3206,8 @@ impl App {
             | Dialog::Servers { .. }
             | Dialog::Search(_)
             | Dialog::GoTo(_)
-            | Dialog::Saves(_) => {}
+            | Dialog::Saves(_)
+            | Dialog::Update(_) => {}
         }
         true
     }
@@ -3643,6 +3786,173 @@ impl App {
     }
 }
 
+// ---------------------------------------------------------------- updates
+
+/// Where a new version is downloaded to before it's installed.
+fn update_dir() -> Option<PathBuf> {
+    larnax_core::config_dir().map(|d| d.join("update"))
+}
+
+impl App {
+    /// Once, at start: tidies up after an earlier update, and looks for a
+    /// newer release if it's time to.
+    fn start_updates(&mut self) {
+        if let (Ok(exe), Some(dir)) = (std::env::current_exe(), update_dir()) {
+            self.rt.spawn_blocking(move || {
+                core_update::clean_up(&exe, &dir);
+                // Straight after an update the old program may still be
+                // closing, and can't be deleted until it has: try again
+                // for a little while (beside the program only).
+                let mut old = exe.clone().into_os_string();
+                old.push(".old");
+                let old = PathBuf::from(old);
+                for _ in 0..5 {
+                    if !old.exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                    core_update::clean_up(&exe, &dir.join("nothing-to-remove"));
+                }
+            });
+        }
+        if updates::check_due(
+            self.settings.check_updates,
+            self.offline,
+            self.settings.last_update_check,
+            xindex::unix_now(),
+        ) {
+            self.check_for_update(false);
+        }
+    }
+
+    /// Asks GitHub for the newest release, on a blocking thread.
+    fn check_for_update(&mut self, manual: bool) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        if manual {
+            self.update_note = None;
+        }
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let result = core_update::check(
+                &core_update::Web::new(),
+                VERSION,
+                core_update::platform(),
+            );
+            let _ = tx.send(Msg::UpdateChecked { manual, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn update_checked(&mut self, manual: bool, result: Result<Option<Release>, String>) {
+        self.update_checking = false;
+        let found = match result {
+            Ok(found) => found,
+            Err(e) => {
+                // Quietly: a failed check never pops up, and doesn't count.
+                self.log("UPD", format!("update check failed: {e}"), false);
+                if manual {
+                    self.update_note = Some((e, true));
+                }
+                return;
+            }
+        };
+        self.settings.last_update_check = xindex::unix_now();
+        match &found {
+            Some(r) => self.log("UPD", format!("Larnax {} is out: {}", r.version, r.page), false),
+            None if manual => {
+                self.log("UPD", format!("Larnax {VERSION} is the newest version"), false);
+                self.update_note = Some((t!("update-newest").to_uppercase(), false));
+            }
+            None => {}
+        }
+        self.update = found;
+        self.save_settings();
+        // CHECK NOW from Setup: the dialog replaces Setup.
+        if manual
+            && matches!(self.dialog, None | Some(Dialog::Setup))
+            && let Some(r) = self.update.clone()
+        {
+            self.open_dialog(Dialog::Update(UpdateDialog::new(r)));
+        }
+    }
+
+    /// Transfers in the queue that haven't finished (or failed).
+    fn open_jobs(&self) -> usize {
+        self.jobs
+            .values()
+            .filter(|j| !j.state.is_finished() && !matches!(j.state, JobState::Failed(_)))
+            .count()
+    }
+
+    /// Downloads the new version and puts it in place, on a blocking thread.
+    fn install_update(&mut self, u: &mut UpdateDialog) {
+        if u.stage.busy() || !updates::install_offered(core_update::can_install(), &u.release) {
+            return;
+        }
+        let Some(asset) = u.release.asset.clone() else {
+            return;
+        };
+        let Some(dir) = update_dir() else {
+            u.stage = Stage::Failed(t!("update-no-folder"));
+            return;
+        };
+        u.stage = Stage::Downloading {
+            got: 0,
+            size: asset.size,
+        };
+        self.log("UPD", format!("downloading {}", asset.name), false);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let result = (|| {
+                let exe = std::env::current_exe()
+                    .map_err(|e| format!("can't find the running program: {e}"))?;
+                let mut sent = 0;
+                let zip = core_update::download(
+                    &core_update::Web::new(),
+                    &asset,
+                    &dir,
+                    |got, size| {
+                        if updates::progress_step(sent, got, size) {
+                            sent = got;
+                            let _ = tx.send(Msg::UpdateProgress { got, size });
+                            ctx.request_repaint();
+                        }
+                    },
+                )?;
+                core_update::install_zip(&zip, &exe)?;
+                Ok(exe)
+            })();
+            let _ = tx.send(Msg::UpdateInstalled(result));
+            ctx.request_repaint();
+        });
+    }
+
+    fn update_installed(&mut self, result: Result<PathBuf, String>) {
+        match result {
+            Ok(exe) => {
+                self.log("UPD", "new version installed; restarting", false);
+                if let Some(Dialog::Update(u)) = &mut self.dialog {
+                    u.stage = Stage::Restarting;
+                }
+                // on_exit saves everything, then starts it.
+                self.restart = Some(exe);
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => {
+                self.log("UPD", format!("update not installed: {e}"), true);
+                if let Some(Dialog::Update(u)) = &mut self.dialog {
+                    u.stage = Stage::Failed(e);
+                }
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -3655,6 +3965,7 @@ impl eframe::App for App {
                 let e = self.panes[i].endpoint.clone();
                 self.show_endpoint(i, e);
             }
+            self.start_updates();
             // Debug builds: LARNAX_TEST_SEARCH=<words> opens the search
             // dialog at startup, for screenshots (posted keys can't hold Alt).
             if cfg!(debug_assertions)
@@ -3768,6 +4079,16 @@ impl eframe::App for App {
         self.rt.block_on(async move {
             let _ = tokio::time::timeout(Duration::from_secs(3), engine.shutdown()).await;
         });
+        // An update was installed: start the new version, now that the
+        // queue and settings are saved, with the same arguments (and the
+        // same working folder and environment, which it inherits).
+        if let Some(exe) = self.restart.take()
+            && let Err(e) = std::process::Command::new(&exe)
+                .args(std::env::args_os().skip(1))
+                .spawn()
+        {
+            eprintln!("couldn't start {}: {e}", exe.display());
+        }
     }
 }
 
