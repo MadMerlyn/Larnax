@@ -6,6 +6,7 @@ pub mod engine;
 pub mod extract;
 pub mod fatx;
 pub mod ftp;
+pub mod index;
 pub mod irc;
 pub mod lan;
 pub mod xbe;

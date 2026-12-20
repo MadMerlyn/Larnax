@@ -9,6 +9,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use larnax_core::engine::{Engine, EngineConfig, Event, Job, JobState, LaneStatus, Loc, Remote};
 use larnax_core::ftp::{self, EntryKind};
+use larnax_core::index::Index;
 use larnax_core::{HandshakeOptions, IrcEvent};
 use tokio::sync::mpsc;
 
@@ -59,6 +60,25 @@ enum Cmd {
         /// Write every entry as `path<TAB>size` to this file.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Also put every listing in the Xbins index the app searches
+        /// (the app's own, or the one `--index-file` names).
+        #[arg(long)]
+        index: bool,
+        #[arg(long)]
+        index_file: Option<PathBuf>,
+    },
+    /// Search the saved Xbins index (made by the app or `crawl --index`).
+    /// Doesn't use Xbins.
+    Search {
+        /// Words that must all appear in the path, at least one in the name.
+        query: Vec<String>,
+        /// Show what turned up in the last this many days instead.
+        #[arg(long)]
+        new_days: Option<u64>,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+        #[arg(long)]
+        index_file: Option<PathBuf>,
     },
     /// Look for FTP servers (such as softmodded Xboxes) on the local network.
     /// Doesn't use Xbins.
@@ -93,6 +113,15 @@ async fn main() -> Result<()> {
     if let Cmd::Xbe { files, dump } = &cli.cmd {
         return xbe_info(files, dump.as_deref());
     }
+    if let Cmd::Search {
+        query,
+        new_days,
+        limit,
+        index_file,
+    } = &cli.cmd
+    {
+        return search(query, *new_days, *limit, index_file.clone());
+    }
     if let Cmd::Login { reuse_after } = &cli.cmd {
         return login_test(cli.verbose, reuse_after).await;
     }
@@ -108,7 +137,9 @@ async fn main() -> Result<()> {
     tokio::spawn(print_events(events, cli.verbose, jobs_tx));
 
     let result = match cli.cmd {
-        Cmd::Login { .. } | Cmd::Scan { .. } | Cmd::Xbe { .. } => unreachable!(),
+        Cmd::Login { .. } | Cmd::Scan { .. } | Cmd::Xbe { .. } | Cmd::Search { .. } => {
+            unreachable!()
+        }
         Cmd::Ls { path } => ls(&engine, &path).await,
         Cmd::Get {
             remote,
@@ -120,7 +151,16 @@ async fn main() -> Result<()> {
             path,
             max_depth,
             out,
-        } => crawl(&engine, &path, max_depth, out).await,
+            index,
+            index_file,
+        } => {
+            let index = match (index, index_file.or_else(larnax_core::index::default_path)) {
+                (true, Some(file)) => Some(file),
+                (true, None) => bail!("no config folder for the index; give --index-file"),
+                (false, _) => None,
+            };
+            crawl(&engine, &path, max_depth, out, index).await
+        }
     };
     engine.shutdown().await;
     result
@@ -393,7 +433,9 @@ async fn crawl(
     root: &str,
     max_depth: Option<usize>,
     out: Option<PathBuf>,
+    index_file: Option<PathBuf>,
 ) -> Result<()> {
+    let mut index = index_file.as_deref().map(Index::load);
     let mut out = match out {
         Some(p) => Some(std::io::BufWriter::new(
             std::fs::File::create(&p).with_context(|| format!("creating {}", p.display()))?,
@@ -413,6 +455,9 @@ async fn crawl(
             }
         };
         dirs += 1;
+        if let Some(i) = index.as_mut() {
+            i.update(&dir, &entries, larnax_core::index::unix_now());
+        }
         for e in entries {
             let path = ftp::join(&dir, &e.name);
             if let Some(w) = out.as_mut() {
@@ -448,10 +493,63 @@ async fn crawl(
         }
     }
     eprintln!();
+    if let (Some(i), Some(file)) = (index.as_mut(), index_file.as_deref()) {
+        i.save(file)
+            .with_context(|| format!("saving {}", file.display()))?;
+        eprintln!("index saved to {}", file.display());
+    }
     println!(
         "folders: {dirs}\nfiles:   {files}\nsize:    {} ({bytes} bytes)\nerrors:  {errors}\ntime:    {:.0}s",
         human(bytes),
         started.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
+fn search(
+    query: &[String],
+    new_days: Option<u64>,
+    limit: usize,
+    index_file: Option<PathBuf>,
+) -> Result<()> {
+    let file = index_file
+        .or_else(larnax_core::index::default_path)
+        .context("no config folder; give --index-file")?;
+    if !file.exists() {
+        bail!("no index at {} yet", file.display());
+    }
+    let loaded = Instant::now();
+    let index = Index::load(&file);
+    let load_time = loaded.elapsed();
+    let started = Instant::now();
+    let hits = match new_days {
+        Some(days) => index.new_since(
+            larnax_core::index::unix_now().saturating_sub(days * 86_400),
+            limit,
+        ),
+        None => index.search(&query.join(" "), limit),
+    };
+    let search_time = started.elapsed();
+    for h in &hits {
+        let size = if h.entry.is_dir {
+            "<DIR>".to_string()
+        } else {
+            human(h.entry.size)
+        };
+        println!("{size:>10}  {}", h.path());
+    }
+    let s = index.stats(
+        larnax_core::index::unix_now(),
+        larnax_core::index::REFRESH_AFTER,
+    );
+    eprintln!(
+        "{} hits · index: {} folders, {} files, {} folders not yet listed · loaded in {} ms, searched in {} ms",
+        hits.len(),
+        s.folders,
+        s.files,
+        s.unlisted,
+        load_time.as_millis(),
+        search_time.as_millis()
     );
     Ok(())
 }

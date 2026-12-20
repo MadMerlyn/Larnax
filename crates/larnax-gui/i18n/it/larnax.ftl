@@ -7,6 +7,7 @@ key-rename = Rinomina
 key-copy = Copia
 key-mkdir = MkDir
 key-delete = Elimina
+key-search = Cerca
 key-filter = Filtro
 key-log = Registro
 key-setup = Opzioni
@@ -67,6 +68,8 @@ pane-shown =
 pane-read-only = sola lettura
 pane-listed-now = elencato ora
 pane-listed-ago = elencato { $minutes } min fa
+pane-listed-hours = elencato { $hours } h fa
+pane-listed-days = elencato { $days } g fa
 pane-title-id = { $title } · ID titolo { $id }
 pane-fatx-becomes = { $why }: su { $target } diventa { $name }
 
@@ -162,6 +165,10 @@ setup-verify = Verifica i download con i file .sfv, .md5 e .sha accanto
 setup-rar-tool = I file RAR si aprono con { $tool }
 setup-rar-missing = Per i file RAR serve 7-Zip o WinRAR installato
 setup-raw-irc = Mostra le righe IRC grezze nel registro
+setup-index = INDICE XBINS
+setup-index-crawl = Crea l'indice di ricerca in background quando Xbins è inattivo
+setup-index-clear = SVUOTA
+setup-index-note = Usa la connessione Xbins aperta solo quando non serve ad altro, e non chiede mai un accesso al bot.
 
 ## FTP servers
 
@@ -188,3 +195,22 @@ scan-idle = trova Xbox e altri server FTP in questa rete
 scan-running = ricerca…
 scan-none = nessun server FTP ha risposto
 scan-found = { $n } trovati · scegline uno per compilare il modulo
+
+## Search (Alt+F7)
+
+search-title = CERCA SU XBINS
+search-hint = parole del nome o del percorso
+search-new = Solo novità (ultimi { $days } giorni)
+search-stats = Indice: { $folders } cartelle · { $files } file · { $size }
+search-unlisted = cartelle da elencare: { $n }
+search-crawling = indicizzazione…
+search-crawl-off = indicizzazione in background disattivata
+search-loading = Caricamento dell'indice…
+search-empty-index = L'indice è vuoto. Si riempie mentre Xbins è connesso e non ha altro da fare, e con ogni cartella che apri.
+search-type = Scrivi per cercare.
+search-none = Nessun risultato.
+search-more = Mostro i primi { $n } risultati.
+search-go = VAI [INVIO]
+search-copy = COPIA [F5]
+search-new-tag = NUOVO
+search-no-target = prima apri una cartella locale o un server in un pannello che non mostra Xbins

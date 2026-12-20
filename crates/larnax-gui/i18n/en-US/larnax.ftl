@@ -12,6 +12,7 @@ key-rename = Rename
 key-copy = Copy
 key-mkdir = MkDir
 key-delete = Delete
+key-search = Search
 key-filter = Filter
 key-log = Log
 key-setup = Setup
@@ -64,6 +65,8 @@ pane-shown = { $n } shown
 pane-read-only = read-only
 pane-listed-now = listed just now
 pane-listed-ago = listed { $minutes }m ago
+pane-listed-hours = listed { $hours }h ago
+pane-listed-days = listed { $days }d ago
 pane-title-id = { $title } · title ID { $id }
 pane-fatx-becomes = { $why }: becomes { $name } on { $target }
 
@@ -160,6 +163,10 @@ setup-verify = Check downloads against .sfv, .md5 and .sha files next to them
 setup-rar-tool = RAR files open with { $tool }
 setup-rar-missing = RAR files need 7-Zip or WinRAR installed
 setup-raw-irc = Show raw IRC lines in the log
+setup-index = XBINS INDEX
+setup-index-crawl = Build the search index in the background while Xbins is idle
+setup-index-clear = CLEAR
+setup-index-note = Uses the open Xbins connection only when nothing else needs it, and never asks the bot for a login.
 
 ## FTP servers
 
@@ -186,3 +193,22 @@ scan-idle = finds Xboxes and other FTP servers on this network
 scan-running = scanning…
 scan-none = no FTP servers answered
 scan-found = { $n } found · pick one to fill in the form
+
+## Search (Alt+F7)
+
+search-title = SEARCH XBINS
+search-hint = words from the name or path
+search-new = Only new (last { $days } days)
+search-stats = Index: { $folders } folders · { $files } files · { $size }
+search-unlisted = folders to list: { $n }
+search-crawling = indexing…
+search-crawl-off = background indexing off
+search-loading = Loading the index…
+search-empty-index = The index is empty. It fills while Xbins is connected and has nothing else to do, and with every folder you open.
+search-type = Type to search.
+search-none = Nothing found.
+search-more = Showing the first { $n } results.
+search-go = GO TO [ENTER]
+search-copy = COPY [F5]
+search-new-tag = NEW
+search-no-target = first open a local folder or a server in a pane that isn't showing Xbins

@@ -35,6 +35,9 @@ pub struct Settings {
     pub verify: bool,
     /// Show every IRC line in the log.
     pub raw_irc: bool,
+    /// Crawl Xbins in the background (while its connection is idle) for
+    /// the search index.
+    pub index: bool,
     pub show_log: bool,
     pub panes: [PaneSettings; 2],
     pub queue_height: f32,
@@ -65,6 +68,7 @@ impl Default for Settings {
             delete_archives: false,
             verify: true,
             raw_irc: false,
+            index: true,
             show_log: false,
             // Local folder on the left, Xbins on the right.
             panes: [

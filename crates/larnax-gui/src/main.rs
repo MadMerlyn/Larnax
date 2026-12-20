@@ -10,6 +10,7 @@ mod i18n;
 mod app;
 mod pane;
 mod rain;
+mod search;
 mod servers;
 mod settings;
 mod sound;

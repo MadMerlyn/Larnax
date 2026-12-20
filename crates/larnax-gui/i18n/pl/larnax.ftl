@@ -7,6 +7,7 @@ key-rename = Zmień nazwę
 key-copy = Kopiuj
 key-mkdir = MkDir
 key-delete = Usuń
+key-search = Szukaj
 key-filter = Filtr
 key-log = Dziennik
 key-setup = Ustawienia
@@ -68,6 +69,8 @@ pane-shown =
 pane-read-only = tylko do odczytu
 pane-listed-now = wylistowano przed chwilą
 pane-listed-ago = wylistowano { $minutes } min temu
+pane-listed-hours = wylistowano { $hours } godz. temu
+pane-listed-days = wylistowano { $days } dni temu
 pane-title-id = { $title } · ID tytułu { $id }
 pane-fatx-becomes = { $why }: na { $target } stanie się { $name }
 
@@ -165,6 +168,10 @@ setup-verify = Sprawdzaj pobrane pliki z plikami .sfv, .md5 i .sha obok nich
 setup-rar-tool = Pliki RAR otwiera { $tool }
 setup-rar-missing = Pliki RAR wymagają zainstalowanego 7-Zip lub WinRAR
 setup-raw-irc = Pokazuj surowe linie IRC w dzienniku
+setup-index = INDEKS XBINS
+setup-index-crawl = Buduj indeks wyszukiwania w tle, gdy Xbins jest bezczynny
+setup-index-clear = WYCZYŚĆ
+setup-index-note = Używa otwartego połączenia z Xbins tylko wtedy, gdy nic innego go nie potrzebuje, i nigdy nie prosi bota o login.
 
 ## FTP servers
 
@@ -191,3 +198,22 @@ scan-idle = znajduje Xboksy i inne serwery FTP w tej sieci
 scan-running = skanowanie…
 scan-none = żaden serwer FTP nie odpowiedział
 scan-found = znaleziono: { $n } · wybierz jeden, aby wypełnić formularz
+
+## Search (Alt+F7)
+
+search-title = SZUKAJ W XBINS
+search-hint = słowa z nazwy lub ścieżki
+search-new = Tylko nowe (ostatnie { $days } dni)
+search-stats = Indeks: folderów { $folders } · plików { $files } · { $size }
+search-unlisted = folderów do wylistowania: { $n }
+search-crawling = indeksowanie…
+search-crawl-off = indeksowanie w tle wyłączone
+search-loading = Wczytywanie indeksu…
+search-empty-index = Indeks jest pusty. Wypełnia się, gdy Xbins jest połączony i nie ma nic innego do roboty, oraz z każdym otwartym folderem.
+search-type = Pisz, aby szukać.
+search-none = Nic nie znaleziono.
+search-more = Pokazano pierwsze wyniki: { $n }.
+search-go = IDŹ [ENTER]
+search-copy = KOPIUJ [F5]
+search-new-tag = NOWE
+search-no-target = najpierw otwórz folder lokalny lub serwer w panelu, który nie pokazuje Xbins

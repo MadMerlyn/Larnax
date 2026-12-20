@@ -7,6 +7,7 @@ key-rename = Renommer
 key-copy = Copier
 key-mkdir = MkDir
 key-delete = Supprimer
+key-search = Chercher
 key-filter = Filtre
 key-log = Journal
 key-setup = Options
@@ -67,6 +68,8 @@ pane-shown =
 pane-read-only = lecture seule
 pane-listed-now = listé à l'instant
 pane-listed-ago = listé il y a { $minutes } min
+pane-listed-hours = listé il y a { $hours } h
+pane-listed-days = listé il y a { $days } j
 pane-title-id = { $title } · ID de titre { $id }
 pane-fatx-becomes = { $why } : devient { $name } sur { $target }
 
@@ -162,6 +165,10 @@ setup-verify = Vérifier les téléchargements avec les fichiers .sfv, .md5 et .
 setup-rar-tool = Les fichiers RAR s'ouvrent avec { $tool }
 setup-rar-missing = Les fichiers RAR demandent 7-Zip ou WinRAR installé
 setup-raw-irc = Afficher les lignes IRC brutes dans le journal
+setup-index = INDEX XBINS
+setup-index-crawl = Construire l'index de recherche en arrière-plan quand Xbins est inactif
+setup-index-clear = VIDER
+setup-index-note = N'utilise la connexion Xbins ouverte que quand rien d'autre n'en a besoin, et ne demande jamais d'identifiants au bot.
 
 ## FTP servers
 
@@ -188,3 +195,22 @@ scan-idle = trouve les Xbox et autres serveurs FTP de ce réseau
 scan-running = recherche…
 scan-none = aucun serveur FTP n'a répondu
 scan-found = { $n } trouvé(s) · choisissez-en un pour remplir le formulaire
+
+## Search (Alt+F7)
+
+search-title = CHERCHER DANS XBINS
+search-hint = mots du nom ou du chemin
+search-new = Seulement les nouveautés ({ $days } derniers jours)
+search-stats = Index : { $folders } dossiers · { $files } fichiers · { $size }
+search-unlisted = dossiers à lister : { $n }
+search-crawling = indexation…
+search-crawl-off = indexation en arrière-plan désactivée
+search-loading = Chargement de l'index…
+search-empty-index = L'index est vide. Il se remplit quand Xbins est connecté sans rien d'autre à faire, et avec chaque dossier que vous ouvrez.
+search-type = Tapez pour chercher.
+search-none = Rien trouvé.
+search-more = Les { $n } premiers résultats.
+search-go = ALLER [ENTRÉE]
+search-copy = COPIER [F5]
+search-new-tag = NOUVEAU
+search-no-target = ouvrez d'abord un dossier local ou un serveur dans un volet qui n'affiche pas Xbins

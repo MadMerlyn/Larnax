@@ -39,6 +39,18 @@ Each connection costs one login from the Xbins bot on IRC, so don't restart over
 - [ ] The pane menu `[ … ▾ ]` switches each pane between Xbins, LOCAL and your saved FTP servers; `…` picks a local folder.
 - [ ] Browsing Xbins while a download runs works (with one connection the download pauses briefly, then carries on).
 
+## Searching Xbins
+
+The index fills from every Xbins folder you open, and from a slow background crawl that only uses the Xbins connection when nothing else needs it (it never asks the bot for another login). A full crawl takes hours; leave Larnax connected and idle for a while before these.
+
+- [ ] The header shows `IDX` and a count; the dot after it blinks while the crawl lists folders, and the log says "indexing Xbins while the connection is idle".
+- [ ] Downloads aren't slowed or paused by the crawl: start a download while the dot is blinking and note the speed.
+- [ ] Alt+F7 (or clicking SEARCH in the key bar) opens the search; results appear as you type. Note how quick it feels once the index is big.
+- [ ] Enter on a result opens its folder in the Xbins pane with it selected; F5 queues it to the other pane.
+- [ ] "Only new" lists what turned up recently (this needs the crawl to have listed folders twice, days apart, so it may be empty at first).
+- [ ] After a restart, Xbins folders you've opened before appear at once, then update if they changed; the footer says when they were listed.
+- [ ] Setup (F9) → Xbins index: turning the crawl off stops the blinking; CLEAR empties the index.
+
 ## Downloads and the queue
 
 - [ ] F5 on an Xbins file copies it to the local folder in the other pane; the queue shows progress, speed and time left. Note the speed you get.

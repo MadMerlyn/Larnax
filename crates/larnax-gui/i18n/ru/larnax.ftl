@@ -7,6 +7,7 @@ key-rename = Переимен.
 key-copy = Копировать
 key-mkdir = MkDir
 key-delete = Удалить
+key-search = Поиск
 key-filter = Фильтр
 key-log = Журнал
 key-setup = Настройки
@@ -60,6 +61,8 @@ pane-shown = показано: { $n }
 pane-read-only = только чтение
 pane-listed-now = обновлено только что
 pane-listed-ago = обновлено { $minutes } мин назад
+pane-listed-hours = обновлено { $hours } ч назад
+pane-listed-days = обновлено { $days } дн. назад
 pane-title-id = { $title } · ID игры { $id }
 pane-fatx-becomes = { $why }: на { $target } станет { $name }
 
@@ -157,6 +160,10 @@ setup-verify = Проверять загрузки по файлам .sfv, .md5 
 setup-rar-tool = Файлы RAR открываются через { $tool }
 setup-rar-missing = Для файлов RAR нужен установленный 7-Zip или WinRAR
 setup-raw-irc = Показывать сырые строки IRC в журнале
+setup-index = ИНДЕКС XBINS
+setup-index-crawl = Строить поисковый индекс в фоне, пока Xbins простаивает
+setup-index-clear = ОЧИСТИТЬ
+setup-index-note = Использует открытое соединение с Xbins, только когда оно больше ни для чего не нужно, и никогда не просит у бота логин.
 
 ## FTP servers
 
@@ -183,3 +190,22 @@ scan-idle = находит Xbox и другие FTP-серверы в этой �
 scan-running = поиск…
 scan-none = ни один FTP-сервер не ответил
 scan-found = найдено: { $n } · выберите один, чтобы заполнить форму
+
+## Search (Alt+F7)
+
+search-title = ПОИСК ПО XBINS
+search-hint = слова из имени или пути
+search-new = Только новое (последние { $days } дн.)
+search-stats = Индекс: папок { $folders } · файлов { $files } · { $size }
+search-unlisted = папок в очереди: { $n }
+search-crawling = индексация…
+search-crawl-off = фоновая индексация выключена
+search-loading = Загрузка индекса…
+search-empty-index = Индекс пуст. Он заполняется, пока Xbins подключён и ничем не занят, и с каждой открытой папкой.
+search-type = Начните вводить для поиска.
+search-none = Ничего не найдено.
+search-more = Показаны первые результаты: { $n }.
+search-go = ПЕРЕЙТИ [ENTER]
+search-copy = КОПИРОВАТЬ [F5]
+search-new-tag = НОВОЕ
+search-no-target = сначала откройте локальную папку или сервер в панели, где не показан Xbins

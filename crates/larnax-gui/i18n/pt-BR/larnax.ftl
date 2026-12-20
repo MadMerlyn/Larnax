@@ -7,6 +7,7 @@ key-rename = Renomear
 key-copy = Copiar
 key-mkdir = MkDir
 key-delete = Excluir
+key-search = Buscar
 key-filter = Filtro
 key-log = Registro
 key-setup = Opções
@@ -67,6 +68,8 @@ pane-shown =
 pane-read-only = somente leitura
 pane-listed-now = listado agora
 pane-listed-ago = listado há { $minutes } min
+pane-listed-hours = listado há { $hours } h
+pane-listed-days = listado há { $days } d
 pane-title-id = { $title } · ID do título { $id }
 pane-fatx-becomes = { $why }: no { $target } vira { $name }
 
@@ -162,6 +165,10 @@ setup-verify = Conferir os downloads com os arquivos .sfv, .md5 e .sha ao lado d
 setup-rar-tool = Arquivos RAR abrem com { $tool }
 setup-rar-missing = Arquivos RAR precisam do 7-Zip ou WinRAR instalado
 setup-raw-irc = Mostrar as linhas IRC brutas no registro
+setup-index = ÍNDICE DO XBINS
+setup-index-crawl = Montar o índice de busca em segundo plano enquanto o Xbins está ocioso
+setup-index-clear = LIMPAR
+setup-index-note = Usa a conexão aberta com o Xbins só quando nada mais precisa dela, e nunca pede um login ao bot.
 
 ## FTP servers
 
@@ -188,3 +195,22 @@ scan-idle = encontra Xbox e outros servidores FTP nesta rede
 scan-running = procurando…
 scan-none = nenhum servidor FTP respondeu
 scan-found = { $n } encontrados · escolha um para preencher o formulário
+
+## Search (Alt+F7)
+
+search-title = BUSCAR NO XBINS
+search-hint = palavras do nome ou do caminho
+search-new = Só novidades (últimos { $days } dias)
+search-stats = Índice: { $folders } pastas · { $files } arquivos · { $size }
+search-unlisted = pastas a listar: { $n }
+search-crawling = indexando…
+search-crawl-off = indexação em segundo plano desligada
+search-loading = Carregando o índice…
+search-empty-index = O índice está vazio. Ele se enche enquanto o Xbins está conectado e sem mais nada a fazer, e com cada pasta que você abre.
+search-type = Digite para buscar.
+search-none = Nada encontrado.
+search-more = Mostrando os primeiros { $n } resultados.
+search-go = IR [ENTER]
+search-copy = COPIAR [F5]
+search-new-tag = NOVO
+search-no-target = primeiro abra uma pasta local ou um servidor num painel que não mostre o Xbins

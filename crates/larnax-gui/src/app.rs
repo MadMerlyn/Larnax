@@ -3,9 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{
@@ -18,12 +18,14 @@ use larnax_core::engine::{
 };
 use larnax_core::fatx;
 use larnax_core::ftp::{self, Entry};
+use larnax_core::index::{self as xindex, CrawlEvent, Hit, Index, Stats};
 use larnax_core::lan;
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
 use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, ProgramIcon, Row};
 use crate::rain::{self, Motion, MotionPolicy, Rain};
+use crate::search::{self, IndexView, Search, SearchAction};
 use crate::servers;
 use crate::settings::{PaneSettings, Settings};
 use crate::sound::Sound;
@@ -36,6 +38,8 @@ const REVEAL_SECS: f64 = 0.9;
 const LINE_DECODE_SECS: f64 = 0.5;
 /// Folders and XBEs looked at for titles in one listing, at most.
 const TITLE_CAP: usize = 300;
+/// A folder opened from the index is listed again if its copy is older.
+const REVALIDATE_SECS: u64 = 3600;
 
 /// Where an XBE is: this computer (`None`) or a remote, and its path.
 type TitleKey = (Option<Remote>, String);
@@ -73,6 +77,14 @@ enum Msg {
     },
     /// The LAN scan for FTP servers finished.
     Scanned(Result<Vec<lan::Found>, String>),
+    /// The saved Xbins index is loaded.
+    IndexLoaded(Stats),
+    Crawl(CrawlEvent),
+    /// Search results for the search dialog's search `generation`.
+    Searched {
+        generation: u64,
+        hits: Vec<Hit>,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -170,6 +182,7 @@ enum Dialog {
         form: Option<ServerForm>,
         pane: Option<usize>,
     },
+    Search(Search),
 }
 
 enum ServerAction {
@@ -188,18 +201,20 @@ enum Cmd {
     Copy,
     MkDir,
     Delete,
+    Search,
     Filter,
     Log,
     Setup,
     Quit,
 }
 
-const KEYS: [(&str, Cmd); 9] = [
+const KEYS: [(&str, Cmd); 10] = [
     ("TAB", Cmd::SwitchPane),
     ("F2", Cmd::Rename),
     ("F5", Cmd::Copy),
     ("F7", Cmd::MkDir),
     ("F8", Cmd::Delete),
+    ("A-F7", Cmd::Search),
     ("^F", Cmd::Filter),
     ("^L", Cmd::Log),
     ("F9", Cmd::Setup),
@@ -215,6 +230,7 @@ impl Cmd {
             Cmd::Copy => t!("key-copy"),
             Cmd::MkDir => t!("key-mkdir"),
             Cmd::Delete => t!("key-delete"),
+            Cmd::Search => t!("key-search"),
             Cmd::Filter => t!("key-filter"),
             Cmd::Log => t!("key-log"),
             Cmd::Setup => t!("key-setup"),
@@ -260,6 +276,18 @@ pub struct App {
     sound: Sound,
     /// 7-Zip or WinRAR, for RAR files, if installed.
     rar_tool: Option<PathBuf>,
+    /// Every Xbins listing seen, for searching and quick folder opening.
+    index: Arc<Mutex<Index>>,
+    /// Where the index is saved; `None` when offline (not saved).
+    index_file: Option<PathBuf>,
+    index_loaded: bool,
+    index_stats: Stats,
+    /// Turns the background crawl on and off.
+    crawl_on: tokio::sync::watch::Sender<bool>,
+    /// When the crawl last listed a folder (`now()` time).
+    crawled_at: f64,
+    /// A folder each pane shows from the index while it's listed again.
+    revalidate: [Option<String>; 2],
 }
 
 impl App {
@@ -300,6 +328,47 @@ impl App {
             }
             Engine::start(config)
         };
+        // The Xbins index: loaded in the background, then the crawl starts.
+        // Offline, it's searchable but never saved or crawled.
+        let index = Arc::new(Mutex::new(Index::new()));
+        let index_path = xindex::default_path();
+        let index_file = if offline { None } else { index_path.clone() };
+        let (crawl_on, crawl_rx) = tokio::sync::watch::channel(settings.index && !offline);
+        {
+            let index = index.clone();
+            let index_file = index_file.clone();
+            let engine = engine.clone();
+            let tx = tx.clone();
+            let ctx = cc.egui_ctx.clone();
+            rt.spawn(async move {
+                let loaded = match index_path {
+                    Some(p) => tokio::task::spawn_blocking(move || Index::load(&p))
+                        .await
+                        .unwrap_or_default(),
+                    None => Index::new(),
+                };
+                let stats = {
+                    let mut i = index.lock().expect("index lock");
+                    let early = std::mem::replace(&mut *i, loaded);
+                    i.absorb(early);
+                    i.stats(xindex::unix_now(), xindex::REFRESH_AFTER)
+                };
+                let _ = tx.send(Msg::IndexLoaded(stats));
+                ctx.request_repaint();
+                if offline {
+                    return;
+                }
+                let (crawl_tx, mut crawl_events) = tokio::sync::mpsc::unbounded_channel();
+                tokio::spawn(xindex::crawl(engine, index, index_file, crawl_rx, crawl_tx));
+                while let Some(e) = crawl_events.recv().await {
+                    if tx.send(Msg::Crawl(e)).is_err() {
+                        break;
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        }
+
         let forward = tx.clone();
         let ctx = cc.egui_ctx.clone();
         rt.spawn(async move {
@@ -372,6 +441,13 @@ impl App {
             shown_theme: settings_theme,
             sound: Sound::default(),
             rar_tool: larnax_core::extract::rar_tool(),
+            index,
+            index_file,
+            index_loaded: false,
+            index_stats: Stats::default(),
+            crawl_on,
+            crawled_at: f64::NEG_INFINITY,
+            revalidate: Default::default(),
         }
     }
 
@@ -476,7 +552,40 @@ impl App {
             p.listed_at = Some(listed);
             return;
         }
-        self.panes[pane].loading = Some(path.clone());
+        // Seen before (this run or an earlier one): show the saved listing
+        // at once, and list it again quietly if it's old.
+        let mut quiet = false;
+        if !force && at == Remote::Xbins {
+            let saved = self
+                .index
+                .lock()
+                .expect("index lock")
+                .folder(&path)
+                .map(|f| {
+                    let rows: Vec<Row> = f
+                        .entries
+                        .iter()
+                        .filter_map(|e| Row::from_entry(&e.to_entry()))
+                        .collect();
+                    (rows, f.listed)
+                });
+            if let Some((rows, listed)) = saved {
+                let age = xindex::unix_now().saturating_sub(listed);
+                let p = &mut self.panes[pane];
+                p.set_remote_path(path.clone());
+                p.set_rows(rows, now);
+                p.listed_at = Instant::now().checked_sub(Duration::from_secs(age));
+                // At startup the first listing is what connects to Xbins.
+                if age < REVALIDATE_SECS && self.overlay.is_none() {
+                    return;
+                }
+                self.revalidate[pane] = Some(path.clone());
+                quiet = true;
+            }
+        }
+        if !quiet {
+            self.panes[pane].loading = Some(path.clone());
+        }
         let engine = self.engine.clone();
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
@@ -794,6 +903,30 @@ impl App {
                     }
                     self.icons.insert(key, icon);
                 }
+                Msg::IndexLoaded(stats) => {
+                    self.index_loaded = true;
+                    self.index_stats = stats;
+                    let now = self.now();
+                    if let Some(Dialog::Search(s)) = &mut self.dialog {
+                        s.edited_at = Some(now);
+                    }
+                    if stats.folders > 0 {
+                        self.log(
+                            "IDX",
+                            format!(
+                                "Xbins index: {} folders, {} files",
+                                stats.folders, stats.files
+                            ),
+                            false,
+                        );
+                    }
+                }
+                Msg::Crawl(e) => self.crawl_event(e),
+                Msg::Searched { generation, hits } => {
+                    if let Some(Dialog::Search(s)) = &mut self.dialog {
+                        s.results(generation, hits);
+                    }
+                }
                 Msg::Scanned(result) => {
                     if let Some(Dialog::Servers {
                         form: Some(form), ..
@@ -819,18 +952,50 @@ impl App {
         let now = self.now();
         let waiting = self.panes[pane].endpoint.remote().as_ref() == Some(&at)
             && self.panes[pane].loading.as_deref() == Some(path.as_str());
+        // A folder shown from the index, listed again: update it in place.
+        let quiet = self.revalidate[pane].as_deref() == Some(path.as_str());
+        if quiet {
+            self.revalidate[pane] = None;
+        }
+        let quiet = quiet
+            && !waiting
+            && self.panes[pane].endpoint == Endpoint::Xbins
+            && self.panes[pane].loading.is_none()
+            && self.panes[pane].xbins_path == path;
         match result {
             Ok(entries) => {
                 let rows: Vec<Row> = entries.iter().filter_map(Row::from_entry).collect();
                 if at == Remote::Xbins {
                     self.xbins_cache
                         .insert(path.clone(), (rows.clone(), Instant::now()));
+                    self.index.lock().expect("index lock").update(
+                        &path,
+                        &entries,
+                        xindex::unix_now(),
+                    );
                 }
                 if waiting {
                     let p = &mut self.panes[pane];
                     p.set_remote_path(path);
                     p.set_rows(rows, now);
                     self.start_titles(pane);
+                } else if quiet {
+                    let same = {
+                        let key = |r: &Row| (r.name.clone(), r.is_dir, r.size);
+                        let mut a: Vec<_> = rows.iter().map(key).collect();
+                        let mut b: Vec<_> = self.panes[pane].rows.iter().map(key).collect();
+                        a.sort();
+                        b.sort();
+                        a == b
+                    };
+                    if same {
+                        self.panes[pane].listed_at = Some(Instant::now());
+                    } else {
+                        let keep = self.selected_name(pane);
+                        let p = &mut self.panes[pane];
+                        p.pending_select = keep;
+                        p.set_rows(rows, now);
+                    }
                 }
                 if at == Remote::Xbins
                     && let Some(o) = &mut self.overlay
@@ -859,6 +1024,141 @@ impl App {
                 }
             }
         }
+    }
+
+    fn crawl_event(&mut self, e: CrawlEvent) {
+        match e {
+            CrawlEvent::Listed { stats, .. } => {
+                if self.crawled_at == f64::NEG_INFINITY {
+                    self.log("IDX", "indexing Xbins while the connection is idle", false);
+                }
+                self.crawled_at = self.now();
+                self.index_stats = stats;
+            }
+            CrawlEvent::Failed { path, error } => {
+                self.log("IDX", format!("listing {path}: {error}"), true);
+            }
+            CrawlEvent::UpToDate(stats) => {
+                self.index_stats = stats;
+                self.log(
+                    "IDX",
+                    format!(
+                        "Xbins index up to date: {} folders, {} files",
+                        stats.folders, stats.files
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    fn refresh_index_stats(&mut self) {
+        self.index_stats = self
+            .index
+            .lock()
+            .expect("index lock")
+            .stats(xindex::unix_now(), xindex::REFRESH_AFTER);
+    }
+
+    fn index_view(&self) -> IndexView {
+        IndexView {
+            loaded: self.index_loaded,
+            stats: self.index_stats,
+            crawling: self.now() - self.crawled_at < 5.0,
+            crawl_on: self.settings.index && !self.offline,
+            now: xindex::unix_now(),
+        }
+    }
+
+    /// Starts the search dialog's search once typing has settled.
+    fn run_search(&mut self, now: f64) {
+        let Some(Dialog::Search(s)) = &mut self.dialog else {
+            return;
+        };
+        if !s.due(now) {
+            if s.edited_at.is_some() {
+                self.ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            return;
+        }
+        s.edited_at = None;
+        s.generation += 1;
+        let generation = s.generation;
+        let query = s.query.clone();
+        let new_only = s.new_only;
+        if query.trim().is_empty() && !new_only {
+            s.results(generation, Vec::new());
+            return;
+        }
+        s.searching = true;
+        let index = self.index.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn_blocking(move || {
+            let hits = {
+                let i = index.lock().expect("index lock");
+                if new_only {
+                    let since = xindex::unix_now().saturating_sub(search::NEW_DAYS * 86_400);
+                    let words: Vec<String> =
+                        query.split_whitespace().map(str::to_lowercase).collect();
+                    i.new_since(since, usize::MAX)
+                        .into_iter()
+                        .filter(|h| {
+                            let path = h.path().to_lowercase();
+                            words.iter().all(|w| path.contains(w.as_str()))
+                        })
+                        .take(search::LIMIT)
+                        .collect()
+                } else {
+                    i.search(&query, search::LIMIT)
+                }
+            };
+            let _ = tx.send(Msg::Searched { generation, hits });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Shows an Xbins folder, selecting `name` in it: in the active pane if
+    /// it shows Xbins, else the other one if that does, else the active
+    /// pane switches to Xbins.
+    fn go_to_xbins(&mut self, folder: String, name: Option<String>) {
+        let pane = if self.panes[self.active].endpoint == Endpoint::Xbins {
+            self.active
+        } else if self.panes[1 - self.active].endpoint == Endpoint::Xbins {
+            1 - self.active
+        } else {
+            self.active
+        };
+        self.active = pane;
+        let p = &mut self.panes[pane];
+        if p.endpoint != Endpoint::Xbins {
+            p.endpoint = Endpoint::Xbins;
+            p.rows.clear();
+        }
+        p.marked.clear();
+        p.filter.clear();
+        p.error = None;
+        p.loading = None;
+        p.pending_select = name;
+        self.list_remote(pane, Remote::Xbins, folder, false);
+    }
+
+    /// Queues a search hit into the pane that doesn't show Xbins (the
+    /// inactive one if neither does).
+    fn copy_hit(&mut self, hit: &Hit) {
+        let dst = [1 - self.active, self.active]
+            .into_iter()
+            .find(|&i| self.panes[i].endpoint != Endpoint::Xbins);
+        let Some(to) = dst.and_then(|i| self.pane_loc(i)) else {
+            self.log("UI", t!("search-no-target"), true);
+            self.glitch();
+            return;
+        };
+        let src = Loc::Remote(Remote::Xbins, hit.path());
+        self.engine
+            .enqueue(src, hit.entry.is_dir, hit.entry.size, to.clone());
+        let label = self.loc_label(&to);
+        self.log("UI", t!("queued-items", n = 1, target = label), false);
     }
 
     fn ops_done(
@@ -1096,7 +1396,15 @@ impl App {
             Cmd::SwitchPane => self.active = 1 - self.active,
             Cmd::Filter => self.panes[a].focus_filter = true,
             Cmd::Log => self.settings.show_log = !self.settings.show_log,
-            Cmd::Setup => self.open_dialog(Dialog::Setup),
+            Cmd::Setup => {
+                self.refresh_index_stats();
+                self.open_dialog(Dialog::Setup);
+            }
+            Cmd::Search => {
+                self.refresh_index_stats();
+                let now = self.now();
+                self.open_dialog(Dialog::Search(Search::new(now)));
+            }
             Cmd::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Cmd::Copy => self.copy(),
             Cmd::MkDir => {
@@ -1447,6 +1755,9 @@ impl App {
                     cmds.push(cmd);
                 }
             }
+            if i.consume_key(Modifiers::ALT, Key::F7) {
+                cmds.push(Cmd::Search);
+            }
             if i.consume_key(Modifiers::COMMAND, Key::F) {
                 cmds.push(Cmd::Filter);
             }
@@ -1675,6 +1986,25 @@ impl App {
                 },
             ),
         ];
+        let mut parts = parts.to_vec();
+        if self.index_loaded {
+            let n = (self.index_stats.folders + self.index_stats.files) as u64;
+            let crawling = now - self.crawled_at < 5.0;
+            let (text, color) = if crawling {
+                let dot = if (now * 2.0) as i64 % 2 == 0 {
+                    "●"
+                } else {
+                    "○"
+                };
+                (
+                    format!("IDX {} {dot}", search::compact(n)),
+                    theme::p().green,
+                )
+            } else {
+                (format!("IDX {}", search::compact(n)), theme::p().mid)
+            };
+            parts.push((text, color));
+        }
         let font = theme::font(13.0);
         let widths: Vec<f32> = parts
             .iter()
@@ -2085,6 +2415,9 @@ impl App {
             }
         };
         let cancel_text = t!("dialog-cancel");
+        let index_view = self.index_view();
+        let now = self.now();
+        let mut search_action = None;
         let frame = Frame::NONE
             .fill(theme::p().panel)
             .stroke(Stroke::new(1.0, theme::p().green))
@@ -2093,8 +2426,15 @@ impl App {
             .frame(frame)
             .backdrop_color(Color32::from_black_alpha(170))
             .show(ctx, |ui| {
-                ui.set_width(420.0);
+                ui.set_width(if matches!(dialog, Dialog::Search(_)) {
+                    (ctx.content_rect().width() - 120.0).clamp(420.0, 900.0)
+                } else {
+                    420.0
+                });
                 match &mut dialog {
+                    Dialog::Search(s) => {
+                        search_action = s.ui(ui, focus, &index_view, now);
+                    }
                     Dialog::MkDir { name, .. } => {
                         title(ui, &t!("dialog-mkdir"));
                         let r =
@@ -2249,6 +2589,43 @@ impl App {
                                 .font(theme::font(12.0)),
                         );
                         ui.add_space(8.0);
+                        ui.label(RichText::new(t!("setup-index")).color(theme::p().dim));
+                        ui.add_enabled_ui(!self.offline, |ui| {
+                            if ui
+                                .checkbox(&mut self.settings.index, t!("setup-index-crawl"))
+                                .changed()
+                            {
+                                self.crawl_on.send_replace(self.settings.index);
+                            }
+                        });
+                        let s = self.index_stats;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(t!(
+                                    "search-stats",
+                                    folders = search::group(s.folders as u64),
+                                    files = search::group(s.files as u64),
+                                    size = theme::size(s.bytes)
+                                ))
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
+                            );
+                            if ui
+                                .add_enabled(
+                                    s.folders > 0,
+                                    egui::Button::new(t!("setup-index-clear")).small(),
+                                )
+                                .clicked()
+                            {
+                                self.clear_index();
+                            }
+                        });
+                        ui.label(
+                            RichText::new(t!("setup-index-note"))
+                                .color(theme::p().dim)
+                                .font(theme::font(12.0)),
+                        );
+                        ui.add_space(8.0);
                         ui.checkbox(&mut self.settings.raw_irc, t!("setup-raw-irc"));
                         ui.add_space(8.0);
                         if ui.button(t!("dialog-close")).clicked() {
@@ -2371,6 +2748,16 @@ impl App {
         if resp.should_close() {
             done = true;
         }
+        match search_action {
+            Some(SearchAction::GoTo(hit)) => {
+                let name = hit.entry.name.clone();
+                self.go_to_xbins(hit.folder, Some(name));
+                done = true;
+            }
+            Some(SearchAction::Copy(hit)) => self.copy_hit(&hit),
+            Some(SearchAction::Close) => done = true,
+            None => {}
+        }
         if let Dialog::Servers { form, pane } = &mut dialog
             && let Some(action) = server_action
         {
@@ -2451,9 +2838,22 @@ impl App {
                 }
             }
             Dialog::Delete { pane, names } => self.delete(*pane, names),
-            Dialog::Setup | Dialog::Servers { .. } => {}
+            Dialog::Setup | Dialog::Servers { .. } | Dialog::Search(_) => {}
         }
         true
+    }
+
+    fn clear_index(&mut self) {
+        self.index.lock().expect("index lock").clear();
+        self.xbins_cache.clear();
+        self.index_stats = Stats::default();
+        self.log("IDX", "Xbins index cleared", false);
+        if let Some(file) = self.index_file.clone() {
+            let index = self.index.clone();
+            self.rt.spawn_blocking(move || {
+                let _ = xindex::save_shared(&index, &file);
+            });
+        }
     }
 
     fn save_settings(&mut self) {
@@ -2485,6 +2885,17 @@ impl eframe::App for App {
                 let e = self.panes[i].endpoint.clone();
                 self.show_endpoint(i, e);
             }
+            // Debug builds: LARNAX_TEST_SEARCH=<words> opens the search
+            // dialog at startup, for screenshots (posted keys can't hold Alt).
+            if cfg!(debug_assertions)
+                && let Ok(query) = std::env::var("LARNAX_TEST_SEARCH")
+            {
+                self.overlay = None;
+                self.run(Cmd::Search);
+                if let Some(Dialog::Search(s)) = &mut self.dialog {
+                    s.query = query;
+                }
+            }
         }
         let want = self
             .settings
@@ -2496,6 +2907,8 @@ impl eframe::App for App {
         }
         self.drain();
         self.keys();
+        let frame_now = ctx.input(|i| i.time);
+        self.run_search(frame_now);
         let motion = self.motion();
         let (now, dt) = ctx.input(|i| (i.time, i.stable_dt.min(0.1)));
 
@@ -2577,6 +2990,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.save_settings();
+        if let Some(file) = &self.index_file {
+            let _ = xindex::save_shared(&self.index, file);
+        }
         let engine = self.engine.clone();
         self.rt.block_on(async move {
             let _ = tokio::time::timeout(Duration::from_secs(3), engine.shutdown()).await;
@@ -3004,7 +3420,7 @@ fn paint_overlay(
     );
 }
 
-fn title(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(
         RichText::new(text)
             .font(theme::bold(16.0))

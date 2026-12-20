@@ -29,6 +29,7 @@ lists what to try and how to report problems.
 - Two-pane transfers: Xbins ↔ local folder ↔ any FTP server (e.g. a softmodded Xbox)
 - Finds Xboxes on your network, and shows programs' real titles and icons from their XBE files
 - Checks downloads against .sfv, .md5 and .sha files
+- Searches Xbins instantly (Alt+F7) from an index built in the background while the connection is idle, and shows what's new
 - A download queue that resumes interrupted transfers and retries with backoff
 - Windows, Linux and macOS builds
 - Stretch goal: an Android app (straight from a phone to an Xbox over Wi-Fi)
@@ -113,8 +114,9 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Space or Insert | Mark |
 | F5 | Copy to the other pane (Xbins, FTP servers and local folders, any direction except into Xbins) |
 | F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers) |
+| Alt+F7 | Search Xbins (Enter goes to the result, F5 copies it to the other pane) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
-| F9 | Setup (theme, motion, sound, archives) |
+| F9 | Setup (theme, motion, sound, archives, Xbins index) |
 | F10 | Quit |
 
 ## Languages

@@ -44,6 +44,8 @@ pub type ServerId = String;
 type ListReply = oneshot::Sender<Result<Vec<Entry>, String>>;
 type OpReply = oneshot::Sender<Result<(), String>>;
 type HeadReply = oneshot::Sender<Result<Option<Vec<u8>>, String>>;
+/// The error every request gets once the engine has stopped.
+pub const STOPPED: &str = "engine stopped";
 
 /// Somewhere other than this computer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -262,6 +264,10 @@ enum Command {
         path: String,
         reply: ListReply,
     },
+    ListIdle {
+        path: String,
+        reply: ListReply,
+    },
     Op {
         at: Remote,
         op: FsOp,
@@ -317,14 +323,27 @@ impl Engine {
             path: path.to_string(),
             reply,
         });
-        rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
+        rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
+    }
+
+    /// Lists a folder on Xbins, but only when the Xbins connection is
+    /// already online and has nothing else to do: no browsing waiting and
+    /// no download to start. Never connects, never pauses a download. Waits
+    /// as long as it takes. For the background index crawl.
+    pub async fn list_idle(&self, path: &str) -> Result<Vec<Entry>, String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::ListIdle {
+            path: path.to_string(),
+            reply,
+        });
+        rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
     }
 
     /// Makes, renames or deletes something on an FTP server.
     pub async fn op(&self, at: Remote, op: FsOp) -> Result<(), String> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Op { at, op, reply });
-        rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
+        rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
     }
 
     /// Reads up to `max` bytes from the start of a file on an FTP server,
@@ -356,7 +375,7 @@ impl Engine {
             max,
             reply,
         });
-        rx.await.unwrap_or_else(|_| Err("engine stopped".into()))
+        rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
     }
 
     /// Queues a copy of `src` (a file or folder) into the folder `dst_dir`.
@@ -428,6 +447,8 @@ struct LaneSlot {
     busy: Option<Busy>,
     retiring: bool,
     idle_since: Instant,
+    /// Logged in, as far as the last status report says.
+    online: bool,
 }
 
 impl LaneSlot {
@@ -518,6 +539,8 @@ struct Scheduler {
     next_id: JobId,
     lanes: Vec<LaneSlot>,
     pending: VecDeque<(Remote, Pending)>,
+    /// Xbins listings that wait for the connection to be idle.
+    idle_lists: VecDeque<(String, ListReply)>,
     servers: HashMap<ServerId, FtpServer>,
     paused: bool,
     dirty: bool,
@@ -551,6 +574,7 @@ impl Scheduler {
             next_id,
             lanes: Vec::new(),
             pending: VecDeque::new(),
+            idle_lists: VecDeque::new(),
             servers: config
                 .servers
                 .into_iter()
@@ -781,6 +805,7 @@ impl Scheduler {
             Command::List { at, path, reply } => {
                 self.pending.push_back((at, Pending::List { path, reply }))
             }
+            Command::ListIdle { path, reply } => self.idle_lists.push_back((path, reply)),
             Command::Op { at, op, reply } => {
                 if at == Remote::Xbins {
                     let _ = reply.send(Err("Xbins is read-only".into()));
@@ -924,6 +949,7 @@ impl Scheduler {
                     busy: None,
                     retiring: false,
                     idle_since: Instant::now(),
+                    online: false,
                 });
                 self.lanes.len() - 1
             }
@@ -937,6 +963,7 @@ impl Scheduler {
             busy: None,
             retiring: false,
             idle_since: Instant::now(),
+            online: false,
         };
         Some(idx)
     }
@@ -1059,14 +1086,25 @@ impl Scheduler {
                 });
                 continue;
             }
-            if browse || self.paused {
+            if browse {
                 continue;
             }
-            let Some(i) = self
-                .jobs
-                .iter()
-                .position(|j| j.state == JobState::Waiting && self.step(j).at() == Some(&at))
-            else {
+            let next_job = if self.paused {
+                None
+            } else {
+                self.jobs
+                    .iter()
+                    .position(|j| j.state == JobState::Waiting && self.step(j).at() == Some(&at))
+            };
+            let Some(i) = next_job else {
+                // Nothing for Xbins to do: a background listing may run.
+                if at == Remote::Xbins
+                    && self.lanes[idx].online
+                    && let Some((path, reply)) = self.idle_lists.pop_front()
+                {
+                    self.lanes[idx].busy = Some(Busy::Browse);
+                    let _ = tx.send(Work::List { path, reply });
+                }
                 continue;
             };
             let step = self.step(&self.jobs[i]);
@@ -1179,9 +1217,11 @@ impl Scheduler {
     fn report(&mut self, report: Report) {
         match report {
             Report::Status { lane, status } => {
-                let Some(at) = self.lanes.get(lane).map(|l| l.at.clone()) else {
+                let Some(slot) = self.lanes.get_mut(lane) else {
                     return;
                 };
+                slot.online = matches!(status, LaneStatus::Online { .. });
+                let at = slot.at.clone();
                 self.emit(Event::Lane { lane, at, status });
             }
             Report::Irc { lane, event } => self.emit(Event::Irc { lane, event }),

@@ -573,9 +573,15 @@ impl Pane {
                     let secs = at.elapsed().as_secs();
                     let listed = if secs < 60 {
                         t!("pane-listed-now")
-                    } else {
+                    } else if secs < 3600 {
                         let minutes: u64 = secs / 60;
                         t!("pane-listed-ago", minutes = minutes)
+                    } else if secs < 2 * 86_400 {
+                        let hours: u64 = secs / 3600;
+                        t!("pane-listed-hours", hours = hours)
+                    } else {
+                        let days: u64 = secs / 86_400;
+                        t!("pane-listed-days", days = days)
                     };
                     s += &format!(" · {listed}");
                 }
