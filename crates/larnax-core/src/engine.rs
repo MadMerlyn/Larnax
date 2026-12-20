@@ -44,6 +44,7 @@ pub type ServerId = String;
 type ListReply = oneshot::Sender<Result<Vec<Entry>, String>>;
 type OpReply = oneshot::Sender<Result<(), String>>;
 type HeadReply = oneshot::Sender<Result<Option<Vec<u8>>, String>>;
+type FoldersReply = oneshot::Sender<Result<crate::folders::Found, String>>;
 /// The error every request gets once the engine has stopped.
 pub const STOPPED: &str = "engine stopped";
 
@@ -280,6 +281,10 @@ enum Command {
         max: usize,
         reply: HeadReply,
     },
+    FindFolders {
+        at: Remote,
+        reply: FoldersReply,
+    },
     Enqueue {
         src: Loc,
         is_dir: bool,
@@ -343,6 +348,15 @@ impl Engine {
     pub async fn op(&self, at: Remote, op: FsOp) -> Result<(), String> {
         let (reply, rx) = oneshot::channel();
         self.send(Command::Op { at, op, reply });
+        rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
+    }
+
+    /// Finds the game and app folders on an FTP server's drives, and the
+    /// free space on each where the server's greeting says (see
+    /// [`folders`](crate::folders)). Not for Xbins.
+    pub async fn find_folders(&self, at: Remote) -> Result<crate::folders::Found, String> {
+        let (reply, rx) = oneshot::channel();
+        self.send(Command::FindFolders { at, reply });
         rx.await.unwrap_or_else(|_| Err(STOPPED.into()))
     }
 
@@ -472,6 +486,9 @@ enum Pending {
         max: usize,
         reply: HeadReply,
     },
+    FindFolders {
+        reply: FoldersReply,
+    },
 }
 
 impl Pending {
@@ -484,6 +501,9 @@ impl Pending {
                 let _ = reply.send(Err(msg));
             }
             Pending::ReadHead { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            Pending::FindFolders { reply } => {
                 let _ = reply.send(Err(msg));
             }
         }
@@ -834,6 +854,13 @@ impl Scheduler {
                     ));
                 }
             }
+            Command::FindFolders { at, reply } => {
+                if at == Remote::Xbins {
+                    let _ = reply.send(Err("not looked for on Xbins".into()));
+                } else {
+                    self.pending.push_back((at, Pending::FindFolders { reply }));
+                }
+            }
             Command::Enqueue {
                 src,
                 is_dir,
@@ -1083,6 +1110,7 @@ impl Scheduler {
                         max,
                         reply,
                     },
+                    Pending::FindFolders { reply } => Work::FindFolders { reply },
                 });
                 continue;
             }
@@ -1806,6 +1834,9 @@ enum Work {
         max: usize,
         reply: HeadReply,
     },
+    FindFolders {
+        reply: FoldersReply,
+    },
     Download {
         id: JobId,
         remote: String,
@@ -1841,6 +1872,10 @@ impl Work {
                 report(Report::BrowseDone { lane });
             }
             Work::ReadHead { reply, .. } => {
+                let _ = reply.send(Err(msg));
+                report(Report::BrowseDone { lane });
+            }
+            Work::FindFolders { reply } => {
                 let _ = reply.send(Err(msg));
                 report(Report::BrowseDone { lane });
             }
@@ -2096,6 +2131,13 @@ async fn run_work(
             reply,
         } => {
             let r = session.read_range(&path, offset, max).await;
+            let gone = r.as_ref().is_err_and(lost);
+            let _ = reply.send(r.map_err(|e| e.to_string()));
+            report(Report::BrowseDone { lane });
+            gone
+        }
+        Work::FindFolders { reply } => {
+            let r = crate::folders::find(session).await;
             let gone = r.as_ref().is_err_and(lost);
             let _ = reply.send(r.map_err(|e| e.to_string()));
             report(Report::BrowseDone { lane });

@@ -135,6 +135,9 @@ dialog-delete-items =
        *[other] { $n } éléments
     }
 dialog-delete-confirm = Supprimer { $what } ? Les dossiers partent avec tout leur contenu.
+dialog-delete-system = Ceci est un lecteur système de la Xbox. Supprimer le mauvais fichier ici peut empêcher la Xbox de démarrer.
+dialog-overwrite = ÉCRASER
+dialog-overwrite-confirm = { $what } est déjà là. Copier par-dessus ? Les fichiers du même nom sont remplacés, les dossiers fusionnés.
 dialog-cancel = ANNULER
 dialog-close = FERMER
 dialog-save = ENREGISTRER
@@ -214,3 +217,17 @@ search-go = ALLER [ENTRÉE]
 search-copy = COPIER [F5]
 search-new-tag = NOUVEAU
 search-no-target = ouvrez d'abord un dossier local ou un serveur dans un volet qui n'affiche pas Xbins
+
+# go to folder
+
+goto-title = ALLER AU DOSSIER · { $server }
+goto-searching = Recherche…
+goto-none = Aucun dossier de jeux ou d'applications trouvé.
+goto-open = OUVRIR [ENTRÉE]
+goto-refresh = CHERCHER À NOUVEAU [^R]
+goto-kind-games = JEUX
+goto-kind-apps = APPLIS
+goto-kind-other = AUTRES
+goto-new = NOUVEAU
+goto-free = { $size } libres
+goto-why-xbox = aller au dossier (Ctrl+G) sert pour un panneau qui affiche une Xbox

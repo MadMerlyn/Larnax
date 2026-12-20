@@ -110,6 +110,12 @@ impl Session {
         })
     }
 
+    /// The server's greeting, which some dashboards use to report the free
+    /// space on each drive. Empty if it sent none.
+    pub fn welcome(&self) -> &str {
+        self.ftp.get_welcome_msg().unwrap_or("")
+    }
+
     /// Makes data connections go to the address this session was opened
     /// to, not the one the server names in its passive reply. Consoles and
     /// servers behind NAT often name one that can't be reached.

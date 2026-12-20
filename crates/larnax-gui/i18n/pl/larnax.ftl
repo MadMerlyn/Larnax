@@ -138,6 +138,9 @@ dialog-delete-items =
        *[other] { $n } elementów
     }
 dialog-delete-confirm = Usunąć { $what }? Foldery znikną razem z całą zawartością.
+dialog-delete-system = To dysk systemowy Xboksa. Usunięcie tu niewłaściwego pliku może sprawić, że Xbox przestanie się uruchamiać.
+dialog-overwrite = ZASTĄP
+dialog-overwrite-confirm = { $what } już tam jest. Skopiować mimo to? Pliki o tej samej nazwie zostaną zastąpione, a foldery scalone.
 dialog-cancel = ANULUJ
 dialog-close = ZAMKNIJ
 dialog-save = ZAPISZ
@@ -217,3 +220,17 @@ search-go = IDŹ [ENTER]
 search-copy = KOPIUJ [F5]
 search-new-tag = NOWE
 search-no-target = najpierw otwórz folder lokalny lub serwer w panelu, który nie pokazuje Xbins
+
+# go to folder
+
+goto-title = PRZEJDŹ DO FOLDERU · { $server }
+goto-searching = Szukanie…
+goto-none = Nie znaleziono folderów z grami ani aplikacjami.
+goto-open = OTWÓRZ [ENTER]
+goto-refresh = SZUKAJ PONOWNIE [^R]
+goto-kind-games = GRY
+goto-kind-apps = APLIKACJE
+goto-kind-other = INNE
+goto-new = NOWY
+goto-free = { $size } wolne
+goto-why-xbox = przejście do folderu (Ctrl+G) działa w panelu, który pokazuje Xboksa

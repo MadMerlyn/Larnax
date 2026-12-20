@@ -133,6 +133,9 @@ dialog-delete-items =
        *[other] { $n } items
     }
 dialog-delete-confirm = Delete { $what }? Folders go with everything in them.
+dialog-delete-system = This is an Xbox system drive. Deleting the wrong file here can stop the Xbox from starting.
+dialog-overwrite = OVERWRITE
+dialog-overwrite-confirm = { $what } is already there. Copy over it? Files of the same name are replaced; folders are merged.
 dialog-cancel = CANCEL
 dialog-close = CLOSE
 dialog-save = SAVE
@@ -212,3 +215,17 @@ search-go = GO TO [ENTER]
 search-copy = COPY [F5]
 search-new-tag = NEW
 search-no-target = first open a local folder or a server in a pane that isn't showing Xbins
+
+# go to folder
+
+goto-title = GO TO FOLDER · { $server }
+goto-searching = Searching…
+goto-none = No game or app folders found.
+goto-open = OPEN [ENTER]
+goto-refresh = SEARCH AGAIN [^R]
+goto-kind-games = GAMES
+goto-kind-apps = APPS
+goto-kind-other = OTHER
+goto-new = NEW
+goto-free = { $size } free
+goto-why-xbox = go to folder (Ctrl+G) is for a pane showing an Xbox

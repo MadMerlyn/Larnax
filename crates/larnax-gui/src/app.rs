@@ -23,6 +23,7 @@ use larnax_core::lan;
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
 
+use crate::goto::{Folders, GoAction, GoTo};
 use crate::pane::{self, Endpoint, EndpointMenu, Item, Pane, PaneAction, ProgramIcon, Row};
 use crate::rain::{self, Motion, MotionPolicy, Rain};
 use crate::search::{self, IndexView, Search, SearchAction};
@@ -84,6 +85,19 @@ enum Msg {
     Searched {
         generation: u64,
         hits: Vec<Hit>,
+    },
+    // go to folder
+    /// The game and app folders on an Xbox were found (or not).
+    Folders {
+        server: ServerId,
+        result: Result<larnax_core::folders::Found, String>,
+    },
+    /// A suggested folder was made (or not) before opening it in `pane`.
+    GoMade {
+        pane: usize,
+        server: ServerId,
+        path: String,
+        result: Result<(), String>,
     },
 }
 
@@ -175,6 +189,10 @@ enum Dialog {
         pane: usize,
         names: Vec<String>,
     },
+    /// F5 would replace these names in the other pane.
+    Overwrite {
+        names: Vec<String>,
+    },
     Setup,
     /// The saved servers, or the form for one. `pane` shows the server once
     /// it's saved (when the dialog was opened from that pane's menu).
@@ -183,6 +201,8 @@ enum Dialog {
         pane: Option<usize>,
     },
     Search(Search),
+    /// Go to a game or app folder on an Xbox (Ctrl+G).
+    GoTo(GoTo),
 }
 
 enum ServerAction {
@@ -288,6 +308,8 @@ pub struct App {
     crawled_at: f64,
     /// A folder each pane shows from the index while it's listed again.
     revalidate: [Option<String>; 2],
+    /// Game and app folders found on each Xbox, once per run (Ctrl+G).
+    folders: HashMap<ServerId, Folders>,
 }
 
 impl App {
@@ -448,6 +470,7 @@ impl App {
             crawl_on,
             crawled_at: f64::NEG_INFINITY,
             revalidate: Default::default(),
+            folders: HashMap::new(),
         }
     }
 
@@ -927,6 +950,13 @@ impl App {
                         s.results(generation, hits);
                     }
                 }
+                Msg::Folders { server, result } => self.folders_found(server, result),
+                Msg::GoMade {
+                    pane,
+                    server,
+                    path,
+                    result,
+                } => self.go_made(pane, server, path, result),
                 Msg::Scanned(result) => {
                     if let Some(Dialog::Servers {
                         form: Some(form), ..
@@ -979,6 +1009,13 @@ impl App {
                     p.set_remote_path(path);
                     p.set_rows(rows, now);
                     self.start_titles(pane);
+                    // Once connected to an Xbox, find its game and app folders.
+                    if let Remote::Ftp(id) = &at
+                        && self.pane_xbox(pane).is_some()
+                        && !self.folders.contains_key(id)
+                    {
+                        self.find_folders(id.clone());
+                    }
                 } else if quiet {
                     let same = {
                         let key = |r: &Row| (r.name.clone(), r.is_dir, r.size);
@@ -1406,7 +1443,7 @@ impl App {
                 self.open_dialog(Dialog::Search(Search::new(now)));
             }
             Cmd::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Cmd::Copy => self.copy(),
+            Cmd::Copy => self.copy(false),
             Cmd::MkDir => {
                 if self.writable(a) {
                     self.open_dialog(Dialog::MkDir {
@@ -1472,7 +1509,10 @@ impl App {
         }
     }
 
-    fn copy(&mut self) {
+    /// Copies the active pane's selection to the other pane. Unless
+    /// `confirmed`, names the destination already shows ask first: the
+    /// engine replaces files of the same name without asking.
+    fn copy(&mut self, confirmed: bool) {
         let (src, dst) = (self.active, 1 - self.active);
         let now = self.now();
         let targets = self.panes[src].targets();
@@ -1491,6 +1531,32 @@ impl App {
             self.log("UI", problem, true);
             self.panes[src].glitch(now);
             return;
+        }
+        if !confirmed {
+            // On an Xbox the copy lands under its FATX name, and FATX (like
+            // Windows) ignores case.
+            let xbox = self.pane_xbox(dst).is_some();
+            let there: std::collections::HashSet<String> = self.panes[dst]
+                .rows
+                .iter()
+                .map(|r| r.name.to_lowercase())
+                .collect();
+            let names: Vec<String> = targets
+                .iter()
+                .filter(|r| {
+                    let name = if xbox {
+                        fatx::name(&r.name)
+                    } else {
+                        r.name.clone()
+                    };
+                    there.contains(&name.to_lowercase())
+                })
+                .map(|r| r.name.clone())
+                .collect();
+            if !names.is_empty() {
+                self.open_dialog(Dialog::Overwrite { names });
+                return;
+            }
         }
         let from = self.pane_loc(src).expect("checked above");
         let to = self.pane_loc(dst).expect("checked above");
@@ -1742,6 +1808,7 @@ impl App {
         let typing = self.ctx.egui_wants_keyboard_input();
         let mut cmds = Vec::new();
         let mut nav: Vec<Key> = Vec::new();
+        let mut goto = false;
         self.ctx.input_mut(|i| {
             for (key, cmd) in [
                 (Key::F2, Cmd::Rename),
@@ -1764,6 +1831,7 @@ impl App {
             if i.consume_key(Modifiers::COMMAND, Key::L) {
                 cmds.push(Cmd::Log);
             }
+            goto = i.consume_key(Modifiers::COMMAND, Key::G);
             if i.consume_key(Modifiers::COMMAND, Key::R) {
                 nav.push(Key::F5); // refresh, handled below
             }
@@ -1795,6 +1863,11 @@ impl App {
                         nav.push(k);
                     }
                 }
+                // Del works like F8, but not while typing in a text box,
+                // where it deletes a character.
+                if i.consume_key(Modifiers::NONE, Key::Delete) {
+                    cmds.push(Cmd::Delete);
+                }
             }
         });
         if std::mem::take(&mut self.tab) {
@@ -1808,6 +1881,9 @@ impl App {
         }
         for cmd in cmds {
             self.run(cmd);
+        }
+        if goto {
+            self.open_goto(self.active);
         }
         let a = self.active;
         for k in nav {
@@ -2079,6 +2155,7 @@ impl App {
         let menu = self.menu();
         for i in 0..2 {
             self.panes[i].fatx_target = self.pane_xbox(1 - i);
+            self.panes[i].free_space = self.pane_free(i);
         }
         for i in 0..2 {
             let rect = Rect::from_min_size(
@@ -2407,6 +2484,14 @@ impl App {
             Dialog::MkDir { pane, .. } | Dialog::Rename { pane, .. } => self.pane_xbox(*pane),
             _ => None,
         };
+        // Deleting on an Xbox system drive (C, X, Y, Z) gets an extra warning.
+        let system_delete = match &dialog {
+            Dialog::Delete { pane, .. } => {
+                self.pane_xbox(*pane).is_some()
+                    && xbox_system_path(&self.panes[*pane].remote_path())
+            }
+            _ => false,
+        };
         let fatx_note = |ui: &mut egui::Ui, name: &str| {
             if xbox.is_some()
                 && let Some(why) = fatx::problem(name.trim())
@@ -2418,6 +2503,15 @@ impl App {
         let index_view = self.index_view();
         let now = self.now();
         let mut search_action = None;
+        let mut go_action = None;
+        let go_state = match &dialog {
+            Dialog::GoTo(g) => self.folders.get(&g.server).cloned(),
+            _ => None,
+        };
+        let go_name = match &dialog {
+            Dialog::GoTo(g) => self.remote_name(&Remote::Ftp(g.server.clone())),
+            _ => String::new(),
+        };
         let frame = Frame::NONE
             .fill(theme::p().panel)
             .stroke(Stroke::new(1.0, theme::p().green))
@@ -2428,10 +2522,15 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Search(_)) {
                     (ctx.content_rect().width() - 120.0).clamp(420.0, 900.0)
+                } else if matches!(dialog, Dialog::GoTo(_)) {
+                    520.0
                 } else {
                     420.0
                 });
                 match &mut dialog {
+                    Dialog::GoTo(g) => {
+                        go_action = g.ui(ui, &go_name, go_state.as_ref());
+                    }
                     Dialog::Search(s) => {
                         search_action = s.ui(ui, focus, &index_view, now);
                     }
@@ -2472,8 +2571,30 @@ impl App {
                             RichText::new(t!("dialog-delete-confirm", what = what))
                                 .color(theme::p().amber),
                         );
+                        if system_delete {
+                            ui.label(
+                                RichText::new(format!("⚠ {}", t!("dialog-delete-system")))
+                                    .color(theme::p().amber),
+                            );
+                        }
                         apply |= ui.input(|i| i.key_pressed(Key::Enter));
                         let (ok, cancel) = buttons(ui, &t!("dialog-delete"), &cancel_text);
+                        apply |= ok;
+                        done |= cancel;
+                    }
+                    Dialog::Overwrite { names } => {
+                        title(ui, &t!("dialog-overwrite"));
+                        let what = if names.len() == 1 {
+                            names[0].clone()
+                        } else {
+                            t!("dialog-delete-items", n = names.len())
+                        };
+                        ui.label(
+                            RichText::new(t!("dialog-overwrite-confirm", what = what))
+                                .color(theme::p().amber),
+                        );
+                        apply |= ui.input(|i| i.key_pressed(Key::Enter));
+                        let (ok, cancel) = buttons(ui, &t!("dialog-overwrite"), &cancel_text);
                         apply |= ok;
                         done |= cancel;
                     }
@@ -2758,6 +2879,17 @@ impl App {
             Some(SearchAction::Close) => done = true,
             None => {}
         }
+        if let Dialog::GoTo(g) = &dialog {
+            match go_action {
+                Some(GoAction::Open(folder)) => {
+                    self.go_to_folder(g.pane, &g.server, folder);
+                    done = true;
+                }
+                Some(GoAction::Refresh) => self.find_folders(g.server.clone()),
+                Some(GoAction::Close) => done = true,
+                None => {}
+            }
+        }
         if let Dialog::Servers { form, pane } = &mut dialog
             && let Some(action) = server_action
         {
@@ -2838,7 +2970,8 @@ impl App {
                 }
             }
             Dialog::Delete { pane, names } => self.delete(*pane, names),
-            Dialog::Setup | Dialog::Servers { .. } | Dialog::Search(_) => {}
+            Dialog::Overwrite { .. } => self.copy(true),
+            Dialog::Setup | Dialog::Servers { .. } | Dialog::Search(_) | Dialog::GoTo(_) => {}
         }
         true
     }
@@ -2870,6 +3003,148 @@ impl App {
             };
         }
         self.settings.save();
+    }
+}
+
+// ------------------------------------------------------------ go to folder
+
+impl App {
+    /// The server a pane shows, if it's an Xbox.
+    fn pane_xbox_id(&self, pane: usize) -> Option<ServerId> {
+        match &self.panes[pane].endpoint {
+            Endpoint::Ftp(id) if self.pane_xbox(pane).is_some() => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Bytes free on the drive a pane's folder is on, when it's an Xbox's
+    /// and its greeting said.
+    fn pane_free(&self, pane: usize) -> Option<u64> {
+        let id = self.pane_xbox_id(pane)?;
+        let path = self.panes[pane].remote_path();
+        self.folders.get(&id)?.free_at(&path)
+    }
+
+    /// Ctrl+G: the game and app folders on the Xbox a pane shows.
+    fn open_goto(&mut self, pane: usize) {
+        let Some(id) = self.pane_xbox_id(pane) else {
+            let now = self.now();
+            self.log("UI", t!("goto-why-xbox"), true);
+            self.panes[pane].glitch(now);
+            return;
+        };
+        if matches!(self.folders.get(&id), None | Some(Folders::Failed(_))) {
+            self.find_folders(id.clone());
+        }
+        self.open_dialog(Dialog::GoTo(GoTo::new(pane, id)));
+    }
+
+    /// Looks for an Xbox's game and app folders in the background.
+    fn find_folders(&mut self, id: ServerId) {
+        if matches!(self.folders.get(&id), Some(Folders::Searching)) {
+            return;
+        }
+        self.folders.insert(id.clone(), Folders::Searching);
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = engine.find_folders(Remote::Ftp(id.clone())).await;
+            let _ = tx.send(Msg::Folders { server: id, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn folders_found(&mut self, id: ServerId, result: Result<larnax_core::folders::Found, String>) {
+        let name = self.remote_name(&Remote::Ftp(id.clone()));
+        let state = match result {
+            Ok(found) => {
+                let free: Vec<String> = found
+                    .free
+                    .iter()
+                    .map(|(d, b)| format!("{d}: {}", theme::size(*b)))
+                    .collect();
+                let free = if free.is_empty() {
+                    String::new()
+                } else {
+                    format!("; free {}", free.join(", "))
+                };
+                self.log(
+                    "FTP",
+                    format!("{name}: {} game and app folders{free}", found.folders.len()),
+                    false,
+                );
+                Folders::Found(found)
+            }
+            Err(e) => {
+                self.log("FTP", format!("{name}: finding folders: {e}"), true);
+                Folders::Failed(e)
+            }
+        };
+        self.folders.insert(id, state);
+    }
+
+    /// Opens a found folder in a pane; one that doesn't exist yet is made
+    /// first.
+    fn go_to_folder(&mut self, pane: usize, id: &ServerId, folder: larnax_core::folders::Folder) {
+        if self.pane_xbox_id(pane).as_ref() != Some(id) {
+            return;
+        }
+        let at = Remote::Ftp(id.clone());
+        if folder.exists {
+            self.list_remote(pane, at, folder.path, false);
+            return;
+        }
+        let path = folder.path;
+        self.panes[pane].loading = Some(path.clone());
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        let server = id.clone();
+        self.rt.spawn(async move {
+            let made = engine.op(at.clone(), FsOp::Mkdir(path.clone())).await;
+            let ok = made.is_ok();
+            let _ = tx.send(Msg::GoMade {
+                pane,
+                server,
+                path: path.clone(),
+                result: made,
+            });
+            ctx.request_repaint();
+            if ok {
+                let result = engine.list(at.clone(), &path).await;
+                let _ = tx.send(Msg::Listed {
+                    pane,
+                    at,
+                    path,
+                    result,
+                });
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn go_made(&mut self, pane: usize, id: ServerId, path: String, result: Result<(), String>) {
+        let name = self.remote_name(&Remote::Ftp(id.clone()));
+        match result {
+            Ok(()) => {
+                self.log("FTP", format!("{name}: made {path}"), false);
+                if let Some(Folders::Found(found)) = self.folders.get_mut(&id) {
+                    for f in found.folders.iter_mut().filter(|f| f.path == path) {
+                        f.exists = true;
+                    }
+                }
+            }
+            Err(e) => {
+                self.log("FTP", format!("{name}: mkdir {path}: {e}"), true);
+                let now = self.now();
+                if self.panes[pane].loading.as_deref() == Some(path.as_str()) {
+                    self.panes[pane].fail(e, now);
+                } else {
+                    self.panes[pane].glitch(now);
+                }
+            }
+        }
     }
 }
 
@@ -3535,6 +3810,61 @@ fn scan_section(ui: &mut egui::Ui, form: &mut ServerForm) -> Option<ServerAction
         }
     }
     action
+}
+
+/// Whether an Xbox FTP path is on a system drive (C, X, Y or Z), where
+/// deleting the wrong file can stop the Xbox from starting.
+fn xbox_system_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix('/') else {
+        return false;
+    };
+    let mut chars = rest.chars();
+    let Some(drive) = chars.next() else {
+        return false;
+    };
+    if !matches!(drive.to_ascii_uppercase(), 'C' | 'X' | 'Y' | 'Z') {
+        return false;
+    }
+    let tail = chars.as_str();
+    let tail = tail.strip_prefix(':').unwrap_or(tail);
+    tail.is_empty() || tail.starts_with('/')
+}
+
+#[cfg(test)]
+mod system_path_tests {
+    use super::xbox_system_path;
+
+    #[test]
+    fn system_drives_match() {
+        for p in [
+            "/C",
+            "/c/",
+            "/C:",
+            "/C:/xboxdashdata",
+            "/X/",
+            "/y:",
+            "/Z/temp",
+        ] {
+            assert!(xbox_system_path(p), "{p}");
+        }
+    }
+
+    #[test]
+    fn other_paths_do_not() {
+        for p in [
+            "/",
+            "",
+            "/E",
+            "/E:/Games",
+            "/F/",
+            "/Cache",
+            "/C::",
+            "C/",
+            "/XBMC",
+        ] {
+            assert!(!xbox_system_path(p), "{p}");
+        }
+    }
 }
 
 #[cfg(test)]

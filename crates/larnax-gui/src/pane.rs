@@ -106,6 +106,8 @@ pub struct Pane {
     pub titles: HashMap<String, XbeInfo>,
     /// Program icons (XBE title images), by row name like `titles`.
     pub icons: HashMap<String, ProgramIcon>,
+    /// Bytes free on the Xbox drive this folder is on, when known.
+    pub free_space: Option<u64>,
     decode_start: f64,
     glitch_until: f64,
     /// Names deleted a moment ago, still falling away: (name, start time).
@@ -140,6 +142,7 @@ impl Pane {
             fatx_target: None,
             titles: HashMap::new(),
             icons: HashMap::new(),
+            free_space: None,
             decode_start: f64::NEG_INFINITY,
             glitch_until: f64::NEG_INFINITY,
             dying: Vec::new(),
@@ -587,6 +590,9 @@ impl Pane {
                 }
             }
             Endpoint::Local => {}
+        }
+        if let Some(free) = self.free_space {
+            s += &format!(" · {}", crate::goto::free_label(free));
         }
         s
     }

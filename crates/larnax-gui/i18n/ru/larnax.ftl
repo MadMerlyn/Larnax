@@ -130,6 +130,9 @@ dialog-delete-items =
        *[other] { $n } элементов
     }
 dialog-delete-confirm = Удалить { $what }? Папки удаляются вместе со всем содержимым.
+dialog-delete-system = Это системный диск Xbox. Если удалить здесь не тот файл, Xbox может перестать запускаться.
+dialog-overwrite = ЗАМЕНИТЬ
+dialog-overwrite-confirm = { $what } уже есть. Копировать поверх? Файлы с тем же именем будут заменены, папки объединены.
 dialog-cancel = ОТМЕНА
 dialog-close = ЗАКРЫТЬ
 dialog-save = СОХРАНИТЬ
@@ -209,3 +212,17 @@ search-go = ПЕРЕЙТИ [ENTER]
 search-copy = КОПИРОВАТЬ [F5]
 search-new-tag = НОВОЕ
 search-no-target = сначала откройте локальную папку или сервер в панели, где не показан Xbins
+
+# go to folder
+
+goto-title = ПЕРЕЙТИ К ПАПКЕ · { $server }
+goto-searching = Поиск…
+goto-none = Папки с играми и приложениями не найдены.
+goto-open = ОТКРЫТЬ [ENTER]
+goto-refresh = ИСКАТЬ СНОВА [^R]
+goto-kind-games = ИГРЫ
+goto-kind-apps = ПРИЛОЖЕНИЯ
+goto-kind-other = ДРУГИЕ
+goto-new = НОВАЯ
+goto-free = свободно { $size }
+goto-why-xbox = переход к папке (Ctrl+G) работает в панели, где открыт Xbox

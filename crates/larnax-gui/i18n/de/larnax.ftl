@@ -127,6 +127,9 @@ dialog-delete-items =
        *[other] { $n } Einträge
     }
 dialog-delete-confirm = { $what } löschen? Ordner werden mit ihrem ganzen Inhalt gelöscht.
+dialog-delete-system = Das ist ein Systemlaufwerk der Xbox. Wer hier die falsche Datei löscht, kann die Xbox unstartbar machen.
+dialog-overwrite = ÜBERSCHREIBEN
+dialog-overwrite-confirm = { $what } ist schon da. Trotzdem kopieren? Gleichnamige Dateien werden ersetzt, Ordner zusammengeführt.
 dialog-cancel = ABBRECHEN
 dialog-close = SCHLIESSEN
 dialog-save = SPEICHERN
@@ -206,3 +209,17 @@ search-go = ÖFFNEN [ENTER]
 search-copy = KOPIEREN [F5]
 search-new-tag = NEU
 search-no-target = zuerst einen lokalen Ordner oder Server in einem Bereich öffnen, der nicht Xbins zeigt
+
+# go to folder
+
+goto-title = GEHE ZU ORDNER · { $server }
+goto-searching = Suche…
+goto-none = Keine Spiele- oder App-Ordner gefunden.
+goto-open = ÖFFNEN [ENTER]
+goto-refresh = NEU SUCHEN [^R]
+goto-kind-games = SPIELE
+goto-kind-apps = APPS
+goto-kind-other = ANDERE
+goto-new = NEU
+goto-free = { $size } frei
+goto-why-xbox = Gehe zu Ordner (Strg+G) gibt es nur in einem Bereich, der eine Xbox zeigt

@@ -113,9 +113,10 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Enter / Backspace | Open folder / go up |
 | Space or Insert | Mark |
 | F5 | Copy to the other pane (Xbins, FTP servers and local folders, any direction except into Xbins) |
-| F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers) |
+| F2 / F7 / F8 | Rename / make folder / delete (local folders and FTP servers); Del also deletes |
 | Alt+F7 | Search Xbins (Enter goes to the result, F5 copies it to the other pane) |
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
+| Ctrl+G | Go to a game or app folder on an Xbox, with each drive's free space (NEW folders are made when opened) |
 | F9 | Setup (theme, motion, sound, archives, Xbins index) |
 | F10 | Quit |
 

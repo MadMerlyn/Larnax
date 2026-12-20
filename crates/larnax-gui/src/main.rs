@@ -8,6 +8,7 @@
 mod i18n;
 
 mod app;
+mod goto;
 mod pane;
 mod rain;
 mod search;

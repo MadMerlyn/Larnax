@@ -135,6 +135,9 @@ dialog-delete-items =
        *[other] { $n } itens
     }
 dialog-delete-confirm = Excluir { $what }? As pastas vão junto com tudo o que têm dentro.
+dialog-delete-system = Esta é uma unidade de sistema do Xbox. Excluir o arquivo errado aqui pode impedir o Xbox de iniciar.
+dialog-overwrite = SOBRESCREVER
+dialog-overwrite-confirm = { $what } já está lá. Copiar por cima? Arquivos com o mesmo nome são substituídos e as pastas, mescladas.
 dialog-cancel = CANCELAR
 dialog-close = FECHAR
 dialog-save = SALVAR
@@ -214,3 +217,17 @@ search-go = IR [ENTER]
 search-copy = COPIAR [F5]
 search-new-tag = NOVO
 search-no-target = primeiro abra uma pasta local ou um servidor num painel que não mostre o Xbins
+
+# go to folder
+
+goto-title = IR PARA PASTA · { $server }
+goto-searching = Buscando…
+goto-none = Nenhuma pasta de jogos ou apps encontrada.
+goto-open = ABRIR [ENTER]
+goto-refresh = BUSCAR DE NOVO [^R]
+goto-kind-games = JOGOS
+goto-kind-apps = APPS
+goto-kind-other = OUTRAS
+goto-new = NOVA
+goto-free = { $size } livres
+goto-why-xbox = ir para pasta (Ctrl+G) é para um painel que mostra um Xbox

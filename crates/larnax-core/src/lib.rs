@@ -5,6 +5,7 @@ pub mod checksum;
 pub mod engine;
 pub mod extract;
 pub mod fatx;
+pub mod folders;
 pub mod ftp;
 pub mod index;
 pub mod irc;

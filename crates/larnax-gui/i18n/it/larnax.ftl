@@ -135,6 +135,9 @@ dialog-delete-items =
        *[other] { $n } elementi
     }
 dialog-delete-confirm = Eliminare { $what }? Le cartelle vanno via con tutto il contenuto.
+dialog-delete-system = Questa è un'unità di sistema della Xbox. Eliminare il file sbagliato qui può impedire alla Xbox di avviarsi.
+dialog-overwrite = SOVRASCRIVI
+dialog-overwrite-confirm = { $what } c'è già. Copiare sopra? I file con lo stesso nome vengono sostituiti, le cartelle unite.
 dialog-cancel = ANNULLA
 dialog-close = CHIUDI
 dialog-save = SALVA
@@ -214,3 +217,17 @@ search-go = VAI [INVIO]
 search-copy = COPIA [F5]
 search-new-tag = NUOVO
 search-no-target = prima apri una cartella locale o un server in un pannello che non mostra Xbins
+
+# go to folder
+
+goto-title = VAI ALLA CARTELLA · { $server }
+goto-searching = Ricerca…
+goto-none = Nessuna cartella di giochi o app trovata.
+goto-open = APRI [INVIO]
+goto-refresh = CERCA DI NUOVO [^R]
+goto-kind-games = GIOCHI
+goto-kind-apps = APP
+goto-kind-other = ALTRE
+goto-new = NUOVA
+goto-free = { $size } liberi
+goto-why-xbox = vai alla cartella (Ctrl+G) è per un pannello che mostra una Xbox

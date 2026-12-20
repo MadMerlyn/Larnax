@@ -728,3 +728,73 @@ async fn downloads_are_checked_against_checksum_files() {
     engine.shutdown().await;
     let _ = std::fs::remove_dir_all(work);
 }
+
+#[tokio::test]
+async fn finds_game_and_app_folders_on_the_drives() {
+    let Some((host, port)) = server() else {
+        eprintln!("LARNAX_TEST_FTP not set; skipped");
+        return;
+    };
+    let dir = scratch("folders");
+    // Drive W: nobody keeps real data there.
+    let mut s = Session::connect(&host, port, "xbox", "xbox").await.unwrap();
+    if s.list("/").await.unwrap().iter().any(|e| e.name == "W") {
+        eprintln!("the server already has a W folder; skipped");
+        return;
+    }
+    let stop = AtomicBool::new(false);
+    let xbe = dir.join("default.xbe");
+    write(&xbe, 64);
+    s.mkdir_all("/W/Apps").await.unwrap();
+    s.mkdir_all("/W/UDATA").await.unwrap();
+    s.upload(&xbe, "/W/Roms/Halo/default.xbe", &stop, |_, _| {})
+        .await
+        .unwrap();
+    s.quit().await;
+
+    let (engine, _events) = Engine::start(EngineConfig {
+        queue_file: None,
+        staging_dir: dir.join("staging"),
+        ..EngineConfig::default()
+    });
+    engine.set_servers(vec![FtpServer {
+        id: "x".into(),
+        name: "x".into(),
+        host: host.clone(),
+        port,
+        user: "xbox".into(),
+        password: "xbox".into(),
+        fatx: true,
+    }]);
+    let at = Remote::Ftp("x".into());
+    let found = engine.find_folders(at.clone()).await.unwrap();
+    let mine: Vec<(&str, larnax_core::folders::Kind, bool)> = found
+        .folders
+        .iter()
+        .filter(|f| f.path.starts_with("/W/"))
+        .map(|f| (f.path.as_str(), f.kind, f.exists))
+        .collect();
+    use larnax_core::folders::Kind;
+    // No "Games" folder: it is suggested. UDATA is never offered.
+    assert_eq!(
+        mine,
+        [
+            ("/W/Games", Kind::Games, false),
+            ("/W/Apps", Kind::Apps, true),
+            ("/W/Roms", Kind::Other, true),
+        ]
+    );
+    assert!(engine.find_folders(Remote::Xbins).await.is_err());
+    engine
+        .op(
+            at,
+            FsOp::Delete {
+                path: "/W".into(),
+                is_dir: true,
+            },
+        )
+        .await
+        .unwrap();
+    engine.shutdown().await;
+    let _ = std::fs::remove_dir_all(dir);
+}

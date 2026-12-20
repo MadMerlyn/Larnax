@@ -135,6 +135,9 @@ dialog-delete-items =
        *[other] { $n } elementos
     }
 dialog-delete-confirm = ¿Borrar { $what }? Las carpetas se borran con todo su contenido.
+dialog-delete-system = Esta es una unidad de sistema de la Xbox. Borrar el archivo equivocado aquí puede impedir que la Xbox arranque.
+dialog-overwrite = SOBRESCRIBIR
+dialog-overwrite-confirm = { $what } ya está ahí. ¿Copiar encima? Los archivos con el mismo nombre se reemplazan y las carpetas se combinan.
 dialog-cancel = CANCELAR
 dialog-close = CERRAR
 dialog-save = GUARDAR
@@ -214,3 +217,17 @@ search-go = IR [ENTER]
 search-copy = COPIAR [F5]
 search-new-tag = NUEVO
 search-no-target = abre antes una carpeta local o un servidor en un panel que no muestre Xbins
+
+# go to folder
+
+goto-title = IR A CARPETA · { $server }
+goto-searching = Buscando…
+goto-none = No se encontraron carpetas de juegos ni de aplicaciones.
+goto-open = ABRIR [ENTER]
+goto-refresh = BUSCAR DE NUEVO [^R]
+goto-kind-games = JUEGOS
+goto-kind-apps = APPS
+goto-kind-other = OTRAS
+goto-new = NUEVA
+goto-free = { $size } libres
+goto-why-xbox = ir a carpeta (Ctrl+G) es para un panel que muestra una Xbox
