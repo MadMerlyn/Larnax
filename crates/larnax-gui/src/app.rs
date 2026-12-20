@@ -21,6 +21,7 @@ use larnax_core::ftp::{self, Entry};
 use larnax_core::index::{self as xindex, CrawlEvent, Hit, Index, Stats};
 use larnax_core::lan;
 use larnax_core::saves::{self as core_saves, SaveRef, Title, Udata};
+use larnax_core::store::{self as core_store, Phase};
 use larnax_core::update::{self as core_update, Release};
 use larnax_core::xbe::{self, XbeInfo};
 use larnax_core::{HandshakeOptions, IrcEvent};
@@ -33,6 +34,7 @@ use crate::search::{self, IndexView, Search, SearchAction};
 use crate::servers;
 use crate::settings::{PaneSettings, Settings};
 use crate::sound::Sound;
+use crate::store::{self as store_ui, Store, StoreAction, StoreData, Work};
 use crate::theme;
 use crate::updates::{self, Stage, UpdateAction, UpdateDialog};
 
@@ -130,6 +132,28 @@ enum Msg {
     },
     /// Saves found in a folder were added to the library.
     SavesImported(Result<usize, String>),
+    // homebrew store
+    /// The store's list of programs was read (or not).
+    StoreApps(Result<Vec<core_store::App>, String>),
+    /// A program's versions were read (or not).
+    StoreVersions {
+        app: String,
+        result: Result<Vec<core_store::Version>, String>,
+    },
+    /// Whether the program to install is already on the Xbox.
+    StoreChecked {
+        req: store_ui::Request,
+        exists: bool,
+    },
+    /// An install's download got this far.
+    StoreProgress { phase: Phase, got: u64, size: u64 },
+    /// An install's files are ready in `dir` (inside its own `stage`
+    /// folder), or why not.
+    StorePrepared {
+        req: store_ui::Request,
+        stage: PathBuf,
+        result: Result<PathBuf, String>,
+    },
     // updates
     /// A look for a newer Larnax finished; `manual` from Setup's CHECK NOW.
     UpdateChecked {
@@ -248,6 +272,8 @@ enum Dialog {
     GoTo(GoTo),
     /// Saved games on an Xbox and on this computer (Ctrl+S).
     Saves(Saves),
+    /// The homebrew store (Ctrl+B).
+    Store(Store),
     /// A newer Larnax is out.
     Update(UpdateDialog),
 }
@@ -270,13 +296,14 @@ enum Cmd {
     Delete,
     Search,
     Saves,
+    Store,
     Filter,
     Log,
     Setup,
     Quit,
 }
 
-const KEYS: [(&str, Cmd); 11] = [
+const KEYS: [(&str, Cmd); 12] = [
     ("TAB", Cmd::SwitchPane),
     ("F2", Cmd::Rename),
     ("F5", Cmd::Copy),
@@ -284,6 +311,7 @@ const KEYS: [(&str, Cmd); 11] = [
     ("F8", Cmd::Delete),
     ("A-F7", Cmd::Search),
     ("^S", Cmd::Saves),
+    ("^B", Cmd::Store),
     ("^F", Cmd::Filter),
     ("^L", Cmd::Log),
     ("F9", Cmd::Setup),
@@ -301,6 +329,7 @@ impl Cmd {
             Cmd::Delete => t!("key-delete"),
             Cmd::Search => t!("key-search"),
             Cmd::Saves => t!("key-saves"),
+            Cmd::Store => t!("key-store"),
             Cmd::Filter => t!("key-filter"),
             Cmd::Log => t!("key-log"),
             Cmd::Setup => t!("key-setup"),
@@ -364,6 +393,10 @@ pub struct App {
     /// library and each Xbox (Ctrl+S).
     saves_pc_cache: core_saves::Cache,
     saves_xbox_cache: HashMap<ServerId, core_saves::Cache>,
+    /// The homebrew store's list, versions and install, once per run (Ctrl+B).
+    store: StoreData,
+    /// The store popup's search and picks, kept while it is closed.
+    store_ui: Option<Store>,
     /// A newer release, once a check has found one.
     update: Option<Release>,
     update_checking: bool,
@@ -534,6 +567,8 @@ impl App {
             folders: HashMap::new(),
             saves_pc_cache: core_saves::Cache::default(),
             saves_xbox_cache: HashMap::new(),
+            store: StoreData::default(),
+            store_ui: None,
             update: None,
             update_checking: false,
             update_note: None,
@@ -1043,6 +1078,32 @@ impl App {
                 Msg::SavesQueued { to, result } => self.saves_queued(to, result),
                 Msg::SavesDeleted { n, result } => self.saves_deleted(n, result),
                 Msg::SavesImported(result) => self.saves_imported(result),
+                Msg::StoreApps(result) => {
+                    self.store.list = match result {
+                        Ok(apps) => {
+                            self.log("STO", format!("homebrew store: {} programs", apps.len()), false);
+                            store_ui::List::Ready(apps)
+                        }
+                        Err(e) => {
+                            self.log("STO", format!("homebrew store: {e}"), true);
+                            store_ui::List::Failed(e)
+                        }
+                    };
+                }
+                Msg::StoreVersions { app, result } => {
+                    let v = match result {
+                        Ok(v) => store_ui::Versions::Ready(v),
+                        Err(e) => store_ui::Versions::Failed(e),
+                    };
+                    self.store.versions.insert(app, v);
+                }
+                Msg::StoreChecked { req, exists } => self.store_checked(req, exists),
+                Msg::StoreProgress { phase, got, size } => {
+                    if let Work::Preparing { phase: p, got: g, size: s, .. } = &mut self.store.work {
+                        (*p, *g, *s) = (phase, got, size);
+                    }
+                }
+                Msg::StorePrepared { req, stage, result } => self.store_prepared(req, stage, result),
                 Msg::UpdateChecked { manual, result } => self.update_checked(manual, result),
                 Msg::UpdateProgress { got, size } => {
                     if let Some(Dialog::Update(u)) = &mut self.dialog
@@ -1544,6 +1605,7 @@ impl App {
                 self.open_dialog(Dialog::Search(Search::new(now)));
             }
             Cmd::Saves => self.open_saves(),
+            Cmd::Store => self.open_store(),
             Cmd::Quit => self.ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Cmd::Copy => self.copy(false),
             Cmd::MkDir => {
@@ -1930,6 +1992,9 @@ impl App {
             }
             if i.consume_key(Modifiers::COMMAND, Key::S) {
                 cmds.push(Cmd::Saves);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::B) {
+                cmds.push(Cmd::Store);
             }
             if i.consume_key(Modifiers::COMMAND, Key::F) {
                 cmds.push(Cmd::Filter);
@@ -2654,6 +2719,18 @@ impl App {
         let saves_confirming = matches!(&dialog, Dialog::Saves(s) if s.confirm.is_some());
         // Nor can an update that's downloading or restarting be closed.
         let update_busy = matches!(&dialog, Dialog::Update(u) if u.stage.busy());
+        // The store's data is lent to the popup while it draws; Esc doesn't
+        // close it while an install is under way or REPLACE? is showing.
+        let is_store = matches!(dialog, Dialog::Store(_));
+        let store_target = if is_store { self.store_target() } else { None };
+        let store_data = if is_store {
+            std::mem::take(&mut self.store)
+        } else {
+            StoreData::default()
+        };
+        let store_busy = is_store
+            && (store_data.work.busy() || matches!(&dialog, Dialog::Store(s) if s.confirm.is_some()));
+        let mut store_action = None;
         let mut update_action = None;
         let mut check_now = false;
         let frame = Frame::NONE
@@ -2666,7 +2743,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(if matches!(dialog, Dialog::Search(_)) {
                     (ctx.content_rect().width() - 120.0).clamp(420.0, 900.0)
-                } else if matches!(dialog, Dialog::Saves(_)) {
+                } else if matches!(dialog, Dialog::Saves(_) | Dialog::Store(_)) {
                     (ctx.content_rect().width() - 80.0).max(560.0)
                 } else if matches!(dialog, Dialog::GoTo(_) | Dialog::Update(_)) {
                     520.0
@@ -2679,6 +2756,9 @@ impl App {
                     }
                     Dialog::Saves(s) => {
                         saves_action = s.ui(ui);
+                    }
+                    Dialog::Store(s) => {
+                        store_action = s.ui(ui, &store_data, store_target.as_ref(), focus);
                     }
                     Dialog::Update(u) => {
                         update_action = u.ui(ui, VERSION, core_update::can_install());
@@ -3060,7 +3140,10 @@ impl App {
                     }
                 }
             });
-        if resp.should_close() && !saves_confirming && !update_busy {
+        if is_store {
+            self.store = store_data;
+        }
+        if resp.should_close() && !saves_confirming && !update_busy && !store_busy {
             done = true;
         }
         if check_now {
@@ -3095,6 +3178,14 @@ impl App {
             saves_action = Some(a);
         }
         if matches!(saves_action, Some(SavesAction::Close)) {
+            done = true;
+        }
+        if let Dialog::Store(s) = &mut dialog
+            && let Some(a) = s.confirm_ui(ctx)
+        {
+            store_action = Some(a);
+        }
+        if matches!(store_action, Some(StoreAction::Close)) {
             done = true;
         }
         match search_action {
@@ -3166,6 +3257,14 @@ impl App {
             if let Some(a) = saves_action {
                 self.saves_action(a);
             }
+            if let Some(a) = store_action {
+                self.store_action(a);
+            }
+            self.store_fetch_versions();
+        } else if let Dialog::Store(mut s) = dialog {
+            // Kept for next time; an install under way still finishes.
+            s.confirm = None;
+            self.store_ui = Some(s);
         }
     }
 
@@ -3207,6 +3306,7 @@ impl App {
             | Dialog::Search(_)
             | Dialog::GoTo(_)
             | Dialog::Saves(_)
+            | Dialog::Store(_)
             | Dialog::Update(_) => {}
         }
         true
@@ -3786,6 +3886,218 @@ impl App {
     }
 }
 
+// ------------------------------------------------------------ homebrew store
+
+/// Where store installs are downloaded and unpacked before the queue
+/// sends them; each install has a folder of its own in it.
+fn store_stage_dir() -> Option<PathBuf> {
+    larnax_core::config_dir().map(|d| d.join("store-stage"))
+}
+
+impl App {
+    /// The Xbox a store install goes to (as for the saves popup), with
+    /// the folders found on it; finds them if that hasn't been done.
+    fn store_target(&mut self) -> Option<store_ui::Target> {
+        let id = self.saves_xbox()?;
+        if !self.folders.contains_key(&id) {
+            self.find_folders(id.clone());
+        }
+        Some(store_ui::Target {
+            name: self.remote_name(&Remote::Ftp(id.clone())),
+            folders: self.folders.get(&id).cloned(),
+            server: id,
+        })
+    }
+
+    /// Ctrl+B: the store popup; the list is read the first time.
+    fn open_store(&mut self) {
+        let s = self.store_ui.take().unwrap_or_default();
+        self.open_dialog(Dialog::Store(s));
+        if matches!(
+            self.store.list,
+            store_ui::List::NotLoaded | store_ui::List::Failed(_)
+        ) {
+            self.store_load();
+        }
+    }
+
+    /// Reads the store's list on a blocking thread.
+    fn store_load(&mut self) {
+        if matches!(self.store.list, store_ui::List::Loading) {
+            return;
+        }
+        self.store.list = store_ui::List::Loading;
+        self.store.versions.clear();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = tokio::task::spawn_blocking(|| {
+                core_store::list_apps(&core_update::Web::new())
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = tx.send(Msg::StoreApps(result));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The picked program's versions, read once.
+    fn store_fetch_versions(&mut self) {
+        let Some(Dialog::Store(s)) = &self.dialog else {
+            return;
+        };
+        if let Some(id) = &s.selected
+            && matches!(self.store.list, store_ui::List::Ready(_))
+            && !self.store.versions.contains_key(id)
+        {
+            let id = id.clone();
+            self.store_versions(id);
+        }
+    }
+
+    fn store_versions(&mut self, app: String) {
+        self.store
+            .versions
+            .insert(app.clone(), store_ui::Versions::Loading);
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let id = app.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                core_store::versions(&core_update::Web::new(), &id)
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            let _ = tx.send(Msg::StoreVersions { app, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn store_action(&mut self, action: StoreAction) {
+        match action {
+            StoreAction::Close => {}
+            StoreAction::Reload => self.store_load(),
+            StoreAction::RetryVersions(id) => self.store_versions(id),
+            StoreAction::Install(req) => self.store_check(req),
+            StoreAction::Replace(req) => self.store_prepare(req),
+        }
+    }
+
+    /// INSTALL TO XBOX: first looks whether the program's folder is there.
+    fn store_check(&mut self, req: store_ui::Request) {
+        if self.store.work.busy() {
+            return;
+        }
+        self.store.note = None;
+        self.store.work = Work::Checking(req.name.clone());
+        let engine = self.engine.clone();
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let at = Remote::Ftp(req.server.clone());
+            // A folder that can't be listed isn't there yet: the queue
+            // makes it.
+            let exists = match engine.list(at, &req.target).await {
+                Ok(entries) => entries.iter().any(|e| {
+                    e.kind == ftp::EntryKind::Dir && e.name.eq_ignore_ascii_case(&req.folder)
+                }),
+                Err(_) => false,
+            };
+            let _ = tx.send(Msg::StoreChecked { req, exists });
+            ctx.request_repaint();
+        });
+    }
+
+    fn store_checked(&mut self, req: store_ui::Request, exists: bool) {
+        if !matches!(self.store.work, Work::Checking(_)) {
+            return;
+        }
+        self.store.work = Work::Idle;
+        if !exists {
+            self.store_prepare(req);
+            return;
+        }
+        if let Some(Dialog::Store(s)) = &mut self.dialog {
+            s.confirm = Some(req);
+        } else {
+            // The popup was closed meanwhile: nothing is replaced unasked.
+            let text = t!("store-replace-skipped", name = req.name.clone());
+            self.log("STO", text.clone(), true);
+            self.store.note = Some((text, true));
+        }
+    }
+
+    /// Downloads and unpacks the version on a blocking thread, then queues
+    /// it. Carries on (and queues) if the popup is closed.
+    fn store_prepare(&mut self, req: store_ui::Request) {
+        if self.store.work.busy() {
+            return;
+        }
+        let Some(root) = store_stage_dir() else {
+            self.store.note = Some((t!("store-no-folder"), true));
+            return;
+        };
+        let stage = root.join(format!("{}-{:08x}", xindex::unix_now(), fastrand::u32(..)));
+        self.store.note = None;
+        self.store.work = Work::Preparing {
+            name: req.name.clone(),
+            phase: Phase::Downloading,
+            got: 0,
+            size: req.version.size,
+        };
+        self.log(
+            "STO",
+            format!("downloading {} {}", req.name, req.version.version),
+            false,
+        );
+        let tx = self.tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let version = req.version.clone();
+            let dir = stage.clone();
+            let (ptx, pctx) = (tx.clone(), ctx.clone());
+            let result = tokio::task::spawn_blocking(move || {
+                let mut last = None;
+                core_store::prepare(&core_update::Web::new(), &version, &dir, |phase, got, size| {
+                    if store_ui::progress_due(last, phase, got, size) {
+                        last = Some((phase, got));
+                        let _ = ptx.send(Msg::StoreProgress { phase, got, size });
+                        pctx.request_repaint();
+                    }
+                })
+            })
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+            if result.is_err() {
+                let _ = tokio::fs::remove_dir_all(&stage).await;
+            }
+            let _ = tx.send(Msg::StorePrepared { req, stage, result });
+            ctx.request_repaint();
+        });
+    }
+
+    fn store_prepared(&mut self, req: store_ui::Request, stage: PathBuf, result: Result<PathBuf, String>) {
+        self.store.work = Work::Idle;
+        match result {
+            Ok(dir) => {
+                let to = Loc::Remote(Remote::Ftp(req.server.clone()), req.target.clone());
+                // The staging folder goes once the queue has sent it all.
+                self.engine.enqueue_staged(Loc::Local(dir), 0, to, stage);
+                let text = t!("store-queued", name = req.name.clone());
+                self.log("STO", text.clone(), false);
+                self.store.note = Some((text, false));
+            }
+            Err(e) => {
+                self.log("STO", format!("{} not installed: {e}", req.name), true);
+                self.store.note = Some((
+                    t!("store-not-installed", name = req.name.clone(), error = e),
+                    true,
+                ));
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- updates
 
 /// Where a new version is downloaded to before it's installed.
@@ -3814,6 +4126,16 @@ impl App {
                     core_update::clean_up(&exe, &dir.join("nothing-to-remove"));
                 }
             });
+        }
+        // What an earlier run left from store installs, except what the
+        // saved queue still has to send.
+        if let Some(stage) = store_stage_dir() {
+            let queue = if self.offline {
+                None
+            } else {
+                EngineConfig::default().queue_file
+            };
+            self.rt.spawn_blocking(move || store_ui::clean_stage(&stage, queue.as_deref()));
         }
         if updates::check_due(
             self.settings.check_updates,

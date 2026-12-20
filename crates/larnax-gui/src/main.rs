@@ -16,6 +16,7 @@ mod search;
 mod servers;
 mod settings;
 mod sound;
+mod store;
 mod theme;
 mod updates;
 

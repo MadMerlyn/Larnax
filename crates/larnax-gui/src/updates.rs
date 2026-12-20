@@ -250,8 +250,8 @@ impl UpdateDialog {
     }
 }
 
-/// A bar in the queue's style with `text` under it.
-fn progress(ui: &mut egui::Ui, got: u64, size: u64, text: &str, font: FontId) {
+/// A bar in the queue's style with `text` under it (also the store's).
+pub fn progress(ui: &mut egui::Ui, got: u64, size: u64, text: &str, font: FontId) {
     let p = theme::p();
     let frac = if size == 0 {
         0.0

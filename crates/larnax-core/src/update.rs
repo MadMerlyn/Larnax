@@ -168,7 +168,7 @@ impl Web {
                 .timeout_global(Some(Duration::from_secs(total)))
                 .timeout_connect(Some(Duration::from_secs(15)))
                 .user_agent(concat!("Larnax/", env!("CARGO_PKG_VERSION")))
-                .https_only(test_base().is_none())
+                .https_only(test_base().is_none() && crate::store::test_base().is_none())
                 .build()
                 .into()
         };
@@ -198,7 +198,7 @@ impl Fetch for Web {
         match self
             .agent
             .get(url)
-            .header("Accept", "application/vnd.github+json")
+            .header("Accept", "application/json")
             .call()
         {
             Ok(mut r) => r

@@ -32,6 +32,7 @@ lists what to try and how to report problems.
 - Sends a game disc image (.iso, .xiso) to an Xbox as its game folder, straight from the image, without unpacking it first
 - Searches Xbins instantly (Alt+F7) from an index built in the background while the connection is idle, and shows what's new
 - A saved-games manager (Ctrl+S): an Xbox's saves and a library of copies on your PC side by side, with each game's name and picture, copied either way through the queue
+- Browse and install homebrew from the Xbox Homebrew Store (Ctrl+B), a service by Team Resurgent: search, pick a version, and it goes into the Xbox's Apps or Games folder through the queue
 - A download queue that resumes interrupted transfers and retries with backoff
 - Tells you when a newer Larnax is out and, on Windows, installs it after checking its SHA-256
 - Windows, Linux and macOS builds
@@ -133,6 +134,7 @@ writes (for example `python -m pyftpdlib -w -u xbox -P xbox`).
 | Ctrl+F / Ctrl+L / Ctrl+R | Filter / log / refresh |
 | Ctrl+G | Go to a game or app folder on an Xbox, with each drive's free space (NEW folders are made when opened) |
 | Ctrl+S | Saved games: the Xbox's saves and your PC library side by side; copy either way, delete, or add saves from a folder (Ctrl+R reads both again) |
+| Ctrl+B | Homebrew store (a service by Team Resurgent): search and browse by category, pick a version, INSTALL TO XBOX into its Apps or Games folder through the queue (Ctrl+R reads the store again). Dashboards and BIOS files are listed but not installed |
 | F9 | Setup (theme, motion, sound, archives, Xbins index, updates) |
 | F10 | Quit |
 

@@ -303,6 +303,7 @@ enum Command {
         is_dir: bool,
         size: u64,
         dst_dir: Loc,
+        cleanup: Option<PathBuf>,
     },
     Cancel(JobId),
     RetryFailed,
@@ -412,6 +413,20 @@ impl Engine {
             is_dir,
             size,
             dst_dir,
+            cleanup: None,
+        });
+    }
+
+    /// Like [`enqueue`](Self::enqueue) for a folder made just for this copy
+    /// (an install from the store, say): `cleanup` is removed once
+    /// everything in it has been sent.
+    pub fn enqueue_staged(&self, src: Loc, size: u64, dst_dir: Loc, cleanup: PathBuf) {
+        self.send(Command::Enqueue {
+            src,
+            is_dir: true,
+            size,
+            dst_dir,
+            cleanup: Some(cleanup),
         });
     }
 
@@ -925,6 +940,7 @@ impl Scheduler {
                 is_dir,
                 size,
                 dst_dir,
+                cleanup,
             } => {
                 let (src, is_dir, size) = self.as_game_folder(src, is_dir, size, &dst_dir);
                 let dst = self.dst_child(&dst_dir, &src.name(), &mut HashSet::new());
@@ -933,7 +949,8 @@ impl Scheduler {
                     .iter()
                     .any(|j| j.src == src && j.dst == dst && !j.state.is_finished());
                 if !duplicate {
-                    let job = self.new_job(src, dst, is_dir, size);
+                    let mut job = self.new_job(src, dst, is_dir, size);
+                    job.cleanup = cleanup;
                     self.jobs.push(job);
                     self.emit_job(self.jobs.len() - 1);
                 }
@@ -2542,6 +2559,7 @@ mod tests {
                 is_dir: false,
                 size: 99,
                 dst_dir: to(id),
+                cleanup: None,
             });
         };
         queue(&mut s, &iso, "box");
@@ -2591,6 +2609,7 @@ mod tests {
             is_dir: true,
             size: 0,
             dst_dir: to("box"),
+            cleanup: None,
         });
         let other = find(&s, "Other").unwrap();
         assert!(other.is_dir && matches!(&other.src, Loc::Image(..)));
@@ -2614,6 +2633,45 @@ mod tests {
         assert_eq!(s.jobs[before].src, Loc::Local(plain));
         assert!(!s.jobs[before].is_dir);
         assert_eq!(s.jobs[before + 1].src, Loc::Local(iso.clone()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_staged_folder_is_removed_once_it_has_been_sent() {
+        let dir = std::env::temp_dir().join(format!("larnax-staged-{}", fastrand::u64(..)));
+        let app = dir.join("Cool");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("default.xbe"), b"x").unwrap();
+        let (events, _rx) = mpsc::unbounded_channel();
+        let (mut s, _reports) = Scheduler::new(
+            EngineConfig {
+                queue_file: None,
+                staging_dir: dir.join("stage"),
+                servers: vec![FtpServer {
+                    id: "box".into(),
+                    fatx: true,
+                    ..FtpServer::default()
+                }],
+                ..EngineConfig::default()
+            },
+            events,
+        );
+        s.command(Command::Enqueue {
+            src: Loc::Local(app.clone()),
+            is_dir: true,
+            size: 1,
+            dst_dir: Loc::Remote(Remote::Ftp("box".into()), "/E/Apps".into()),
+            cleanup: Some(app.clone()),
+        });
+        assert_eq!(s.jobs[0].cleanup, Some(app.clone()));
+        // Still queued: kept. Once everything is finished: gone.
+        s.clean_staging();
+        assert!(app.exists());
+        for j in &mut s.jobs {
+            j.state = JobState::Done(1);
+        }
+        s.clean_staging();
+        assert!(!app.exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 

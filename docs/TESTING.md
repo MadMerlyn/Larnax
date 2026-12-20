@@ -103,6 +103,22 @@ Larnax keeps a library of saves on your PC (in its settings folder, under `saves
 - [ ] ADD FROM FOLDER: pick a folder holding saves (a copied UDATA folder, a game's folder, or a single save folder). The dialog lists what it found; saves whose game isn't known ask for the game's ID (8 hex digits) before ADD. After ADD they appear in the PC library.
 - [ ] REFRESH (or Ctrl+R) reads both sides again from scratch.
 
+## Homebrew store
+
+The store is the Xbox Homebrew Store, a service by Team Resurgent; Larnax only reads its list and downloads what you install. Larnax can't check these files, so install only what you trust. You need an Xbox for the install items; browsing works without one.
+
+- [ ] Ctrl+B (or STORE in the key bar) opens HOMEBREW STORE: it shows LOADING THE STORE… and then the list (name, author, category). Note how long it took and how many programs there were. Close it and press Ctrl+B again: the list is there at once.
+- [ ] Typing in the search box narrows the list as you type (names, authors and descriptions, any case; every word must match). The category chips (ALL plus the store's categories) narrow it further; the line above the list says how many are shown.
+- [ ] Clicking a program (or Up/Down) shows its name, author, category and description on the right, then its versions: the newest is picked, with its size, date, title ID (if any) and changes. Pick another version from the dropdown and the details change.
+- [ ] With an Xbox open in a pane, INSTALL TO XBOX on an app: the row shows the folder (the Xbox's Apps folder) and "INSTALL TO /E/Apps/<folder>". The popup shows DOWNLOADING n OF size, then UNPACKING, then "QUEUED <name> — SEE THE QUEUE" (also in the log). The queue shows the program's folder going to the Xbox, and it runs from the dashboard.
+- [ ] The same with a game: it goes into the Games folder. Pick another folder from the dropdown first and it goes there instead.
+- [ ] Install the same program again: it asks ALREADY ON THIS XBOX — REPLACE FILES?; CANCEL leaves it alone, REPLACE sends it again.
+- [ ] A dashboard or BIOS entry shows everything but has no INSTALL button, only the amber line saying to do it by hand.
+- [ ] With no Xbox open in either pane, you can still browse; INSTALL TO XBOX is greyed out and says why.
+- [ ] With the network unplugged (or the store down), opening the store (or REFRESH) shows a plain amber message with RETRY, and nothing hangs. Plug it back in and RETRY loads the list.
+- [ ] Close the popup during a download: the install finishes by itself and still shows up in the queue. Esc doesn't close the popup while an install is under way.
+- [ ] Once the queue has finished sending it, the `store-stage` folder in Larnax's settings folder is empty or gone (also after a restart).
+
 ## Checksums
 
 On by default: Setup (F9) → Checksums. Many Xbins folders have no checksum files; any folder with an .sfv, .md5 or .sha file will do.
