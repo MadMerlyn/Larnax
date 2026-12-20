@@ -110,6 +110,13 @@ impl Session {
         })
     }
 
+    /// Makes data connections go to the address this session was opened
+    /// to, not the one the server names in its passive reply. Consoles and
+    /// servers behind NAT often name one that can't be reached.
+    pub fn data_to_control_host(&mut self) {
+        self.ftp.set_passive_nat_workaround(true);
+    }
+
     /// Lists a folder, sorted with folders first, then by name.
     pub async fn list(&mut self, path: &str) -> Result<Vec<Entry>> {
         // Changing into the folder first copes with names containing spaces,
@@ -120,9 +127,13 @@ impl Session {
             .iter()
             // "total N" is a block-count summary some servers put first.
             .filter(|l| !l.starts_with("total "))
-            .filter_map(|l| suppaftp::list::File::from_str(l).ok())
-            .filter(|f| f.name() != "." && f.name() != "..")
-            .map(|f| Entry {
+            .filter_map(|l| {
+                suppaftp::list::File::from_str(l)
+                    .ok()
+                    .map(|f| (f, has_placeholder_date(l)))
+            })
+            .filter(|(f, _)| f.name() != "." && f.name() != "..")
+            .map(|(f, placeholder)| Entry {
                 name: f.name().to_string(),
                 kind: if f.is_directory() {
                     EntryKind::Dir
@@ -132,7 +143,7 @@ impl Session {
                     EntryKind::File
                 },
                 size: f.size() as u64,
-                modified: Some(f.modified()),
+                modified: if placeholder { None } else { Some(f.modified()) },
             })
             .collect();
         entries.sort_by(|a, b| {
@@ -444,6 +455,15 @@ impl Session {
     }
 }
 
+/// Whether a listing line carries "Jan 01 00:00", the date UnleashX gives
+/// every entry. It isn't a real date, so none is better than a wrong one.
+fn has_placeholder_date(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    words.windows(3).any(|w| {
+        w[0].eq_ignore_ascii_case("jan") && matches!(w[1], "1" | "01") && w[2] == "00:00"
+    })
+}
+
 pub fn part_path(local: &Path) -> PathBuf {
     let mut name = local.file_name().unwrap_or_default().to_os_string();
     name.push(".part");
@@ -476,6 +496,18 @@ mod tests {
         assert_eq!(join("/", "a"), "/a");
         assert_eq!(join("/a", "b"), "/a/b");
         assert_eq!(join("/a/", "b"), "/a/b");
+    }
+
+    #[test]
+    fn unleashx_placeholder_dates_are_spotted() {
+        assert!(has_placeholder_date(
+            "drwxr-xr-x 1 root root 0 Jan 01 00:00 Games"
+        ));
+        assert!(has_placeholder_date("-rw-r--r-- 1 x x 12 Jan  1 00:00 a.xbe"));
+        // A real date, or a file that merely has the words in its name.
+        assert!(!has_placeholder_date("-rw-r--r-- 1 x x 12 Mar 03 10:22 a.xbe"));
+        assert!(!has_placeholder_date("-rw-r--r-- 1 x x 12 Jan 01 2005 a.xbe"));
+        assert!(!has_placeholder_date("-rw-r--r-- 1 x x 12 Feb 11 09:00 Jan 1 00:0"));
     }
 
     #[test]

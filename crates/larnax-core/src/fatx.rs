@@ -6,6 +6,9 @@ use std::collections::HashSet;
 /// The longest name FATX stores.
 pub const MAX_NAME: usize = 42;
 
+/// The largest file FATX stores: 4 GiB less one byte.
+pub const MAX_FILE: u64 = 0xFFFF_FFFF;
+
 /// Characters FATX can't store, besides control characters and non-ASCII.
 const FORBIDDEN: &str = "\"*+,/:;<=>?\\|";
 
@@ -35,13 +38,62 @@ pub fn problem(name: &str) -> Option<String> {
     }
 }
 
-/// A name FATX can store: bad characters become `_`, and a long name is
-/// cut down, keeping its extension.
+/// Plain letters for the accented ones common in game and file names
+/// ("é" is "e"). `None` for anything else.
+fn plain_letters(c: char) -> Option<&'static str> {
+    Some(match c {
+        'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'Ā' | 'Ă' | 'Ą' => "A",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'Æ' => "AE",
+        'æ' => "ae",
+        'Ç' | 'Ć' | 'Č' => "C",
+        'ç' | 'ć' | 'č' => "c",
+        'Ď' | 'Ð' => "D",
+        'ď' | 'đ' => "d",
+        'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ę' | 'Ě' => "E",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => "e",
+        'Ì' | 'Í' | 'Î' | 'Ï' | 'Ī' => "I",
+        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' => "i",
+        'Ł' => "L",
+        'ł' => "l",
+        'Ñ' | 'Ń' | 'Ň' => "N",
+        'ñ' | 'ń' | 'ň' => "n",
+        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'Ø' | 'Ō' | 'Ő' => "O",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => "o",
+        'Œ' => "OE",
+        'œ' => "oe",
+        'Ř' => "R",
+        'ř' => "r",
+        'Ś' | 'Š' | 'Ş' => "S",
+        'ś' | 'š' | 'ş' => "s",
+        'ß' => "ss",
+        'Ť' | 'Ţ' => "T",
+        'ť' | 'ţ' => "t",
+        'Þ' => "Th",
+        'þ' => "th",
+        'Ù' | 'Ú' | 'Û' | 'Ü' | 'Ū' | 'Ů' | 'Ű' => "U",
+        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => "u",
+        'Ý' | 'Ÿ' => "Y",
+        'ý' | 'ÿ' => "y",
+        'Ź' | 'Ž' | 'Ż' => "Z",
+        'ź' | 'ž' | 'ż' => "z",
+        _ => return None,
+    })
+}
+
+/// A name FATX can store: accented letters lose their accents, other bad
+/// characters become `_`, and a long name is cut down, keeping its extension.
 pub fn name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| if valid_char(c) { c } else { '_' })
-        .collect();
+    let mut cleaned = String::with_capacity(name.len());
+    for c in name.chars() {
+        if valid_char(c) {
+            cleaned.push(c);
+        } else if let Some(plain) = plain_letters(c) {
+            cleaned.push_str(plain);
+        } else {
+            cleaned.push('_');
+        }
+    }
     let cleaned = cleaned.trim_end_matches([' ', '.']);
     let cleaned = if cleaned.is_empty() { "_" } else { cleaned };
     fit(cleaned, "")
@@ -102,7 +154,9 @@ mod tests {
     #[test]
     fn bad_characters_are_replaced() {
         assert_eq!(name("Game: Part 2?.iso"), "Game_ Part 2_.iso");
-        assert_eq!(name("café+.txt"), "caf__.txt");
+        assert_eq!(name("café+.txt"), "cafe_.txt");
+        assert_eq!(name("Pokémon Stadion Größe.iso"), "Pokemon Stadion Grosse.iso");
+        assert_eq!(name("日本語.iso"), "___.iso");
         assert!(problem("a:b").unwrap().contains(':'));
     }
 

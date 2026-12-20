@@ -704,6 +704,18 @@ impl Scheduler {
                 Loc::Local(_) => Step::Impossible("folder already copied".into()),
             };
         }
+        // A file of 4 GB or more can't be stored on an Xbox drive. (An
+        // archive that will be unpacked first is checked file by file.)
+        if let Loc::Remote(to, _) = &job.dst
+            && self.is_fatx(to)
+            && job.size > crate::fatx::MAX_FILE
+            && !self.wants_extract(job)
+        {
+            return Step::Impossible(format!(
+                "{} is 4 GB or larger, which an Xbox drive (FATX) can't store",
+                job.src.name()
+            ));
+        }
         match (&job.src, &job.dst) {
             (Loc::Remote(at, remote), Loc::Local(local)) => {
                 if !job.staged {
@@ -1665,9 +1677,23 @@ pub fn safe_local_name(name: &str) -> String {
     let trimmed = cleaned.trim_end_matches(['.', ' ']);
     if trimmed.is_empty() {
         "_".to_string()
+    } else if is_reserved_device_name(trimmed) {
+        format!("_{trimmed}")
     } else {
         trimmed.to_string()
     }
+}
+
+/// Windows reserves these names, with or without an extension ("con.txt").
+fn is_reserved_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|p| {
+            upper
+                .strip_prefix(p)
+                .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+        })
 }
 
 fn read_local_dir(dir: &Path) -> Result<Vec<Entry>, String> {
@@ -1913,7 +1939,11 @@ async fn connect(
             };
             ftp::Session::connect(&server.host, server.port, user, &server.password)
                 .await
-                .map(|s| Conn::Ftp(s, user.to_string()))
+                .map(|mut s| {
+                    // Xbox dashboards often advertise an address we can't reach.
+                    s.data_to_control_host();
+                    Conn::Ftp(s, user.to_string())
+                })
                 .map_err(|e| format!("connect to {}: {e}", server.name))
         }
     }
@@ -2147,6 +2177,19 @@ mod tests {
     }
 
     #[test]
+    fn windows_device_names_are_prefixed() {
+        assert_eq!(safe_local_name("con"), "_con");
+        assert_eq!(safe_local_name("CON.txt"), "_CON.txt");
+        assert_eq!(safe_local_name("Lpt1.log"), "_Lpt1.log");
+        assert_eq!(safe_local_name("com9"), "_com9");
+        assert_eq!(safe_local_name("nul "), "_nul");
+        // Not reserved: COM0, COM10, longer names.
+        assert_eq!(safe_local_name("com0"), "com0");
+        assert_eq!(safe_local_name("com10.txt"), "com10.txt");
+        assert_eq!(safe_local_name("console.txt"), "console.txt");
+    }
+
+    #[test]
     fn locations_join_and_name() {
         let xbins = Loc::Remote(Remote::Xbins, "/XBOX/Apps".into());
         assert_eq!(xbins.name(), "Apps");
@@ -2244,6 +2287,36 @@ mod tests {
             s.step(&job(local.clone(), local, false)),
             Step::Impossible(_)
         ));
+    }
+
+    #[test]
+    fn files_of_4_gb_are_refused_for_xbox_drives_only() {
+        let (events, _rx) = mpsc::unbounded_channel();
+        let server = |id: &str, fatx: bool| FtpServer {
+            id: id.into(),
+            fatx,
+            ..FtpServer::default()
+        };
+        let (s, _reports) = Scheduler::new(
+            EngineConfig {
+                queue_file: None,
+                staging_dir: PathBuf::from("stage"),
+                servers: vec![server("box", true), server("nas", false)],
+                ..EngineConfig::default()
+            },
+            events,
+        );
+        let local = Loc::Local(PathBuf::from("game.iso"));
+        let to = |id: &str| Loc::Remote(Remote::Ftp(id.into()), "/E/game.iso".into());
+        let mut big = job(local.clone(), to("box"), false);
+        big.size = crate::fatx::MAX_FILE + 1;
+        assert!(matches!(s.step(&big), Step::Impossible(m) if m.contains("4 GB")));
+        big.size = crate::fatx::MAX_FILE;
+        assert!(matches!(s.step(&big), Step::Upload { .. }));
+        // Other servers have no such limit.
+        let mut other = job(local, to("nas"), false);
+        other.size = crate::fatx::MAX_FILE + 1;
+        assert!(matches!(s.step(&other), Step::Upload { .. }));
     }
 
     /// Xbins refuses a second connection at the same time, so there is

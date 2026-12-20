@@ -26,6 +26,9 @@ pub struct Found {
     pub greeting: String,
     /// The greeting names an Xbox dashboard or FTP server.
     pub xbox: bool,
+    /// The server answered `421`: every session it allows is in use, so it
+    /// can't be told apart from other servers until one is free.
+    pub busy: bool,
 }
 
 /// Words in greetings from Xbox dashboards and their FTP servers.
@@ -45,10 +48,18 @@ const XBOX_WORDS: &[&str] = &[
     "dashlaunch",
     "prometheos",
     "cerbios",
+    "lithium",
+    "rocky5",
+    "xenium",
+    "dvd2xbox",
 ];
 
 pub fn looks_like_xbox(greeting: &str) -> bool {
-    let g = greeting.to_lowercase();
+    // "Evolution X" and "UnleashX" are the same name.
+    let g = greeting
+        .to_lowercase()
+        .replace("evolution x", "evolutionx")
+        .replace("unleash x", "unleashx");
     XBOX_WORDS.iter().any(|w| {
         // Short words must be whole words ("fsd" mustn't match "fsdx");
         // longer ones may be part of one ("xbox" in "XBMC4Xbox").
@@ -58,13 +69,14 @@ pub fn looks_like_xbox(greeting: &str) -> bool {
 }
 
 /// The private IPv4 addresses of this computer (VPN and virtual adapters
-/// included; link-local and loopback left out).
+/// included), plus link-local ones, which a console and a computer joined
+/// without a router give themselves. Loopback is left out.
 pub fn local_addresses() -> Vec<Ipv4Addr> {
     let mut out: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|i| match i.ip() {
-            IpAddr::V4(ip) if ip.is_private() && !ip.is_loopback() => Some(ip),
+            IpAddr::V4(ip) if (ip.is_private() || ip.is_link_local()) && !ip.is_loopback() => Some(ip),
             _ => None,
         })
         .collect();
@@ -96,7 +108,7 @@ pub async fn probe(ip: Ipv4Addr, port: u16) -> Option<Found> {
         .await
         .ok()?
         .ok()?;
-    let greeting = timeout(GREETING_TIMEOUT, read_greeting(&mut stream))
+    let (greeting, busy) = timeout(GREETING_TIMEOUT, read_greeting(&mut stream))
         .await
         .ok()??;
     let _ = timeout(Duration::from_millis(300), stream.write_all(b"QUIT\r\n")).await;
@@ -105,11 +117,13 @@ pub async fn probe(ip: Ipv4Addr, port: u16) -> Option<Found> {
         port,
         xbox: looks_like_xbox(&greeting),
         greeting,
+        busy,
     })
 }
 
-/// Reads a `220` greeting (one line, or several as `220-` … `220 `).
-async fn read_greeting(stream: &mut TcpStream) -> Option<String> {
+/// Reads a `220` greeting (one line, or several as `220-` … `220 `), or a
+/// `421` refusal. The flag says which: true for the refusal.
+async fn read_greeting(stream: &mut TcpStream) -> Option<(String, bool)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 512];
     loop {
@@ -119,29 +133,42 @@ async fn read_greeting(stream: &mut TcpStream) -> Option<String> {
         }
         data.extend_from_slice(&buf[..n]);
         let text = String::from_utf8_lossy(&data);
-        if text.lines().any(|l| l.starts_with("220 ")) || data.len() > 4096 {
+        if text
+            .lines()
+            .any(|l| l.starts_with("220 ") || l.starts_with("421 "))
+            || data.len() > 4096
+        {
             break;
         }
-        // A one-line reply other than 220-…: done.
-        if text.ends_with('\n') && !text.starts_with("220-") {
+        // A one-line reply other than 220-… or 421-…: done.
+        if text.ends_with('\n') && !text.starts_with("220-") && !text.starts_with("421-") {
             break;
         }
     }
-    parse_greeting(&String::from_utf8_lossy(&data))
+    let text = String::from_utf8_lossy(&data);
+    match parse_greeting(&text) {
+        Some(g) => Some((g, false)),
+        None => parse_reply(&text, "421").map(|g| (g, true)),
+    }
 }
 
 /// The text of a `220` greeting; `None` if it isn't one.
 pub fn parse_greeting(text: &str) -> Option<String> {
-    if !text.starts_with("220") {
+    parse_reply(text, "220")
+}
+
+/// The text of a reply with the given three-digit `code`, as one line;
+/// `None` if the reply has another code.
+fn parse_reply(text: &str, code: &str) -> Option<String> {
+    if !text.starts_with(code) {
         return None;
     }
     let parts: Vec<&str> = text
         .lines()
         .map(|l| {
             let l = l.trim();
-            l.strip_prefix("220-")
-                .or_else(|| l.strip_prefix("220 "))
-                .or_else(|| l.strip_prefix("220"))
+            l.strip_prefix(code)
+                .map(|rest| rest.strip_prefix(['-', ' ']).unwrap_or(rest))
                 .unwrap_or(l)
                 .trim()
         })
@@ -191,6 +218,12 @@ mod tests {
             Some("Welcome to XBMC ready")
         );
         assert_eq!(parse_greeting("SSH-2.0-OpenSSH\r\n"), None);
+        // A refusal isn't a greeting.
+        assert_eq!(parse_greeting("421 Too many users\r\n"), None);
+        assert_eq!(
+            parse_reply("421-Too many\r\n421 users\r\n", "421").as_deref(),
+            Some("Too many users")
+        );
     }
 
     #[test]
@@ -199,6 +232,10 @@ mod tests {
         assert!(looks_like_xbox("XBMC4Xbox FTP"));
         assert!(looks_like_xbox("Aurora FTP ready"));
         assert!(looks_like_xbox("FSD FTP"));
+        assert!(looks_like_xbox("Evolution X FTP Server"));
+        assert!(looks_like_xbox("Unleash X FTP"));
+        assert!(looks_like_xbox("Rocky5 Softmod FTP"));
+        assert!(looks_like_xbox("Lithium FTP"));
         assert!(!looks_like_xbox("FileZilla Server 1.8"));
         assert!(!looks_like_xbox("Pure-FTPd [privsep]"));
         assert!(!looks_like_xbox("vsFTPd 3.0.5 fsdx"));
@@ -228,5 +265,19 @@ mod tests {
         let f = probe(Ipv4Addr::LOCALHOST, port).await.unwrap();
         assert_eq!(f.greeting, "UnleashX FTP");
         assert!(f.xbox);
+        assert!(!f.busy);
+    }
+
+    #[tokio::test]
+    async fn a_server_with_no_free_session_shows_as_busy() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            s.write_all(b"421 Too many users, try later\r\n").await.unwrap();
+        });
+        let f = probe(Ipv4Addr::LOCALHOST, port).await.unwrap();
+        assert!(f.busy);
+        assert_eq!(f.greeting, "Too many users, try later");
     }
 }

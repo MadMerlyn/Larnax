@@ -501,7 +501,13 @@ async fn scan(port: u16) -> Result<()> {
     let start = Instant::now();
     let found = lan::scan(port).await.map_err(anyhow::Error::msg)?;
     for f in &found {
-        let tag = if f.xbox { "XBOX" } else { "FTP " };
+        let tag = if f.busy {
+            "BUSY"
+        } else if f.xbox {
+            "XBOX"
+        } else {
+            "FTP "
+        };
         println!("{tag} {:<15} {}", f.ip, f.greeting);
     }
     println!(
